@@ -7,18 +7,28 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="head">
-    <div>
-      <h2>Monitoring Tiket Pending</h2>
-      <div class="meta" id="metaText">Memeriksa sesi AuthToken...</div>
-    </div>
+  <header class="head">
+    <div class="meta" id="metaText">Memeriksa sesi...</div>
     <div class="bar">
-      <span id="tokenShort" class="token-pill" style="display:none;"></span>
-      <input type="date" id="dateInput">
-      <button id="btnRefresh" disabled>Refresh</button>
-      <button id="btnLogout" class="btn-light" style="display:none;">Ganti Token</button>
+      <div class="auto-box" title="Mode muat data otomatis / manual">
+        <button id="btnMode" class="btn-mode" type="button">Manual</button>
+        <input type="number" id="intervalInput" min="10" step="1" value="30" title="Interval detik (min. 10)">
+        <span class="unit">d</span>
+      </div>
+      <button id="btnRefresh" class="btn-icon" type="button" title="Muat ulang" aria-label="Muat ulang" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <polyline points="21 3 21 9 15 9"/>
+        </svg>
+      </button>
+      <button id="btnLogout" class="btn-icon btn-light" type="button" title="Ganti Token" aria-label="Ganti Token" style="display:none;">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="8" cy="12" r="4"/>
+          <path d="M12 12h9M18 12v3M21 12v2"/>
+        </svg>
+      </button>
     </div>
-  </div>
+  </header>
 
   <div id="errBox" class="err"></div>
 
@@ -30,7 +40,7 @@
   <div id="authModal" class="backdrop">
     <div class="modal">
       <h3>Masukkan AuthToken</h3>
-      <p>AuthToken disimpan di browser kamu dan diverifikasi langsung dari browser ke <code>/authn/checkToken</code>.</p>
+      <p>AuthToken disimpan di browser kamu dan diverifikasi langsung ke <code>/authn/checkToken</code>.</p>
       <input type="text" id="tokenInput" maxlength="32" placeholder="Masukkan 32 karakter authtoken..." autocomplete="off">
       <div class="modal-row">
         <span>Status: wajib aktif</span>
@@ -38,7 +48,7 @@
       </div>
       <div id="modalErr" class="modal-err"></div>
       <div class="modal-foot">
-        <button id="btnVerify">Verifikasi &amp; Masuk</button>
+        <button id="btnVerify" type="button">Verifikasi &amp; Masuk</button>
       </div>
     </div>
   </div>

@@ -1,4 +1,8 @@
 const TOKEN_KEY = 'jnt_pending_authtoken';
+const AUTO_MODE_KEY = 'jnt_pending_auto_mode';
+const AUTO_SEC_KEY = 'jnt_pending_auto_sec';
+const MIN_INTERVAL_SEC = 10;
+
 const CHECK_TOKEN_URL = 'https://jmsgw.jntexpress.id/authn/checkToken';
 const WORK_ORDER_URL = 'https://jmsgw.jntexpress.id/servicequality/workOrder/page';
 const PAGE_SIZE = 100;
@@ -19,9 +23,9 @@ const DP_COLUMNS = [
   'appealNetworkName'
 ];
 
-const dateInput = document.getElementById('dateInput');
 const metaText = document.getElementById('metaText');
-const tokenShort = document.getElementById('tokenShort');
+const btnMode = document.getElementById('btnMode');
+const intervalInput = document.getElementById('intervalInput');
 const btnRefresh = document.getElementById('btnRefresh');
 const btnLogout = document.getElementById('btnLogout');
 const errBox = document.getElementById('errBox');
@@ -33,6 +37,14 @@ const tokenLen = document.getElementById('tokenLen');
 const modalErr = document.getElementById('modalErr');
 const btnVerify = document.getElementById('btnVerify');
 
+let autoEnabled = localStorage.getItem(AUTO_MODE_KEY) === '1';
+let intervalSec = Math.max(MIN_INTERVAL_SEC, parseInt(localStorage.getItem(AUTO_SEC_KEY) || '30', 10) || 30);
+let countdown = intervalSec;
+let timerHandle = null;
+let isLoading = false;
+
+intervalInput.value = intervalSec;
+
 function getTodayWIB() {
   const now = new Date();
   const y = now.getFullYear();
@@ -41,7 +53,12 @@ function getTodayWIB() {
   return y + '-' + m + '-' + d;
 }
 
-dateInput.value = getTodayWIB();
+function getNowTime() {
+  const now = new Date();
+  return String(now.getHours()).padStart(2, '0') + ':' +
+    String(now.getMinutes()).padStart(2, '0') + ':' +
+    String(now.getSeconds()).padStart(2, '0');
+}
 
 function esc(s) {
   return String(s == null || s === '' ? '-' : s)
@@ -81,11 +98,49 @@ function renderDPItem(label, val) {
   '</div>';
 }
 
+function stopAutoTimer() {
+  if (timerHandle) {
+    clearInterval(timerHandle);
+    timerHandle = null;
+  }
+}
+
+function updateModeUI() {
+  if (autoEnabled) {
+    btnMode.classList.add('active');
+    btnMode.textContent = 'Auto ' + countdown + 's';
+  } else {
+    btnMode.classList.remove('active');
+    btnMode.textContent = 'Manual';
+  }
+}
+
+function startAutoTimer() {
+  stopAutoTimer();
+  if (!autoEnabled || !localStorage.getItem(TOKEN_KEY)) {
+    updateModeUI();
+    return;
+  }
+  countdown = intervalSec;
+  updateModeUI();
+  timerHandle = setInterval(function () {
+    if (isLoading) return;
+    countdown -= 1;
+    if (countdown <= 0) {
+      countdown = intervalSec;
+      updateModeUI();
+      loadPendingData();
+    } else {
+      updateModeUI();
+    }
+  }, 1000);
+}
+
 function showAuthModal(msg) {
+  stopAutoTimer();
   authModal.classList.add('show');
   btnRefresh.disabled = true;
   btnLogout.style.display = 'none';
-  tokenShort.style.display = 'none';
   if (msg) {
     modalErr.textContent = msg;
     modalErr.style.display = 'block';
@@ -95,12 +150,11 @@ function showAuthModal(msg) {
   tokenInput.focus();
 }
 
-function hideAuthModal(token) {
+function hideAuthModal() {
   authModal.classList.remove('show');
   btnRefresh.disabled = false;
-  btnLogout.style.display = 'inline-block';
-  tokenShort.textContent = token.slice(0, 6) + '...' + token.slice(-4);
-  tokenShort.style.display = 'inline-block';
+  btnLogout.style.display = 'inline-flex';
+  updateModeUI();
 }
 
 async function verifyToken(token) {
@@ -129,20 +183,22 @@ async function verifyToken(token) {
 }
 
 async function loadPendingData() {
+  if (isLoading) return;
   const token = (localStorage.getItem(TOKEN_KEY) || '').trim();
   if (!token) {
     showAuthModal('');
     return;
   }
 
-  const dateStr = dateInput.value || getTodayWIB();
+  const dateStr = getTodayWIB();
   const startTime = dateStr + ' 00:00:00';
   const endTime = dateStr + ' 23:59:59';
 
+  isLoading = true;
   errBox.style.display = 'none';
   btnRefresh.disabled = true;
-  metaText.textContent = 'Menarik data pending tanggal ' + dateStr + '...';
-  cardsContainer.innerHTML = '<div class="empty">Memuat data langsung dari JMS...</div>';
+  btnRefresh.classList.add('spin');
+  metaText.textContent = 'Memuat...';
 
   const matched = [];
   let totalFetched = 0;
@@ -151,7 +207,6 @@ async function loadPendingData() {
 
   try {
     while (true) {
-      metaText.textContent = 'Menarik halaman ' + current + '... terkumpul ' + totalFetched + (total !== null ? ' / ' + total : '');
       const res = await fetch(WORK_ORDER_URL, {
         method: 'POST',
         headers: {
@@ -209,9 +264,9 @@ async function loadPendingData() {
       current += 1;
     }
 
-    metaText.innerHTML = 'Tanggal: <strong>' + esc(dateStr) + '</strong> • Total Ditarik: <strong>' + totalFetched + '</strong> • Ditampilkan (Filter OR DP): <strong>' + matched.length + '</strong>';
+    metaText.innerHTML = 'Ditarik: <strong>' + totalFetched + '</strong> • Tampil: <strong>' + matched.length + '</strong> • ' + getNowTime();
     if (matched.length === 0) {
-      cardsContainer.innerHTML = '<div class="empty">Tidak ada tiket pending yang cocok dengan filter DP pada tanggal ini.</div>';
+      cardsContainer.innerHTML = '<div class="empty">Tidak ada tiket pending yang cocok dengan filter DP hari ini.</div>';
       return;
     }
 
@@ -254,12 +309,39 @@ async function loadPendingData() {
   } catch (err) {
     errBox.textContent = 'Gagal memuat data: ' + err.message;
     errBox.style.display = 'block';
-    metaText.textContent = 'Gagal memuat data.';
-    cardsContainer.innerHTML = '<div class="empty">Gagal memuat data.</div>';
+    metaText.textContent = 'Gagal memuat • ' + getNowTime();
   } finally {
+    isLoading = false;
     btnRefresh.disabled = false;
+    btnRefresh.classList.remove('spin');
+    if (autoEnabled) {
+      countdown = intervalSec;
+      updateModeUI();
+    }
   }
 }
+
+btnMode.addEventListener('click', function () {
+  autoEnabled = !autoEnabled;
+  localStorage.setItem(AUTO_MODE_KEY, autoEnabled ? '1' : '0');
+  if (autoEnabled) {
+    startAutoTimer();
+  } else {
+    stopAutoTimer();
+    updateModeUI();
+  }
+});
+
+intervalInput.addEventListener('change', function () {
+  let val = parseInt(intervalInput.value, 10);
+  if (isNaN(val) || val < MIN_INTERVAL_SEC) val = MIN_INTERVAL_SEC;
+  intervalSec = val;
+  intervalInput.value = val;
+  localStorage.setItem(AUTO_SEC_KEY, String(val));
+  if (autoEnabled) {
+    startAutoTimer();
+  }
+});
 
 tokenInput.addEventListener('input', function () {
   tokenLen.textContent = tokenInput.value.trim().length + ' / 32';
@@ -283,8 +365,9 @@ btnVerify.addEventListener('click', async function () {
     localStorage.setItem(TOKEN_KEY, token);
     tokenInput.value = '';
     tokenLen.textContent = '0 / 32';
-    hideAuthModal(token);
+    hideAuthModal();
     loadPendingData();
+    startAutoTimer();
   } catch (e) {
     showAuthModal('Gagal verifikasi: ' + e.message);
   } finally {
@@ -294,33 +377,36 @@ btnVerify.addEventListener('click', async function () {
 });
 
 btnRefresh.addEventListener('click', loadPendingData);
-dateInput.addEventListener('change', loadPendingData);
+
 btnLogout.addEventListener('click', function () {
+  stopAutoTimer();
   localStorage.removeItem(TOKEN_KEY);
   cardsContainer.innerHTML = '<div class="empty">Menunggu verifikasi AuthToken...</div>';
-  metaText.textContent = 'Token dihapus. Silakan masukkan token baru.';
+  metaText.textContent = 'Token dihapus.';
   showAuthModal('');
 });
 
 (async function boot() {
+  updateModeUI();
   const saved = (localStorage.getItem(TOKEN_KEY) || '').trim();
   if (!saved) {
     metaText.textContent = 'AuthToken belum tersedia.';
     showAuthModal('');
     return;
   }
-  metaText.textContent = 'Memeriksa masa berlaku AuthToken tersimpan...';
+  metaText.textContent = 'Memeriksa token...';
   try {
     const result = await verifyToken(saved);
     if (!result.valid) {
       localStorage.removeItem(TOKEN_KEY);
-      metaText.textContent = 'AuthToken sudah tidak berlaku.';
+      metaText.textContent = 'AuthToken tidak berlaku.';
       showAuthModal(result.message);
       return;
     }
-    hideAuthModal(saved);
+    hideAuthModal();
     loadPendingData();
+    startAutoTimer();
   } catch (e) {
-    showAuthModal('Gagal mengecek token tersimpan: ' + e.message);
+    showAuthModal('Gagal mengecek token: ' + e.message);
   }
 })();
