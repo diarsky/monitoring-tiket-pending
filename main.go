@@ -1,270 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 )
-
-const (
-	checkTokenURL = "https://jmsgw.jntexpress.id/authn/checkToken"
-	workOrderURL  = "https://jmsgw.jntexpress.id/servicequality/workOrder/page"
-	pageSize      = 100
-)
-
-// Wajib ada minimal di salah satu kolom DP agar baris ditampilkan
-var requiredDPs = []string{
-	"TCCLP241",
-	"ADIPALA",
-	"CILACAP",
-	"CLP03A",
-	"KROYA",
-	"MERTASINGA",
-	"NUSAWUNGU",
-}
-
-// Semua kolom DP yang dicek
-var dpColumns = []string{
-	"acceptNetworkName",       // DP Penerima
-	"dutyNetworkName",         // DP Penanggungjawab 1
-	"secondDutyNetworkName",   // DP Penanggungjawab 2
-	"registrationNetworkName", // DP Register
-	"oldAcceptNetworkName",    // DP Penerima Original
-	"transferNetworkName",     // Asign DP Penanggungjawab
-	"firstProcessNetworkName", // DP Penanganan Pertama
-	"appealNetworkName",       // DP Ajubanding
-}
-
-type apiResponse struct {
-	Code int `json:"code"`
-	Data struct {
-		Total   int              `json:"total"`
-		Records []map[string]any `json:"records"`
-	} `json:"data"`
-}
-
-type RowView struct {
-	KodeTiket           string `json:"kodeTiket"`
-	NoWaybill           string `json:"noWaybill"`
-	StatusTiket         string `json:"statusTiket"`
-	TotalWaktuTicketing string `json:"totalWaktuTicketing"`
-	SisaWaktuRespons    string `json:"sisaWaktuRespons"`
-	DPPenerima          string `json:"dpPenerima"`
-	DPPenanggungJawab1  string `json:"dpPenanggungJawab1"`
-	DPPenanggungJawab2  string `json:"dpPenanggungJawab2"`
-	DPRegister          string `json:"dpRegister"`
-	DPPenerimaOriginal  string `json:"dpPenerimaOriginal"`
-	AsignDPPenanggung   string `json:"asignDpPenanggung"`
-	DPPenangananPertama string `json:"dpPenangananPertama"`
-	DPAjubanding        string `json:"dpAjubanding"`
-	TingkatUrgency      string `json:"tingkatUrgency"`
-}
-
-func strVal(row map[string]any, key, fallbackKey string) string {
-	if v, ok := row[key]; ok && v != nil {
-		s := strings.TrimSpace(fmt.Sprint(v))
-		if s != "" && s != "<nil>" {
-			return s
-		}
-	}
-	if fallbackKey != "" {
-		if v, ok := row[fallbackKey]; ok && v != nil {
-			s := strings.TrimSpace(fmt.Sprint(v))
-			if s != "" && s != "<nil>" {
-				return s
-			}
-		}
-	}
-	return "-"
-}
-
-func matchesRequiredDP(row map[string]any) bool {
-	for _, col := range dpColumns {
-		raw, ok := row[col]
-		if !ok || raw == nil {
-			continue
-		}
-		val := strings.TrimSpace(strings.ToUpper(fmt.Sprint(raw)))
-		for _, target := range requiredDPs {
-			if val == target {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func writeJSON(w http.ResponseWriter, status int, data any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
-}
-
-func setJMSHeaders(req *http.Request, token, routeName, routeNameList string) {
-	req.Header.Set("accept", "application/json, text/plain, */*")
-	req.Header.Set("accept-language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
-	req.Header.Set("authtoken", token)
-	req.Header.Set("lang", "ID")
-	req.Header.Set("langtype", "ID")
-	req.Header.Set("origin", "https://jms.jntexpress.id")
-	req.Header.Set("referer", "https://jms.jntexpress.id/")
-	req.Header.Set("routename", routeName)
-	if routeNameList != "" {
-		req.Header.Set("routernamelist", routeNameList)
-	}
-	req.Header.Set("timezone", "GMT+0700")
-	req.Header.Set("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-}
-
-func checkAuthToken(token string) (bool, string) {
-	req, err := http.NewRequest("GET", checkTokenURL, nil)
-	if err != nil {
-		return false, err.Error()
-	}
-	setJMSHeaders(req, token, "checkToken", "")
-
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return false, err.Error()
-	}
-	defer resp.Body.Close()
-
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-
-	var res map[string]any
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return false, "Respon checkToken tidak valid"
-	}
-
-	// Gateway JMS umumnya mengembalikan code == 1 atau succ == true jika valid
-	if succ, ok := res["succ"].(bool); ok {
-		if succ {
-			return true, "Token valid"
-		}
-		msg, _ := res["msg"].(string)
-		if msg == "" {
-			msg = "Token tidak berlaku atau sudah expired"
-		}
-		return false, msg
-	}
-	if code, ok := res["code"].(float64); ok && (code == 1 || code == 200 || code == 0) {
-		return true, "Token valid"
-	}
-	msg, _ := res["msg"].(string)
-	if msg == "" {
-		msg = "Token tidak berlaku atau sudah expired"
-	}
-	return false, msg
-}
-
-func fetchPage(token, startTime, endTime string, current int) (*apiResponse, error) {
-	payload := map[string]any{
-		"current":                current,
-		"size":                   pageSize,
-		"statusList":             []int{2}, // Pending
-		"otherType":              0,
-		"orderNoList":            []any{},
-		"timeType":               1,
-		"searchTime":             []string{startTime, endTime},
-		"registrationStartTime":  startTime,
-		"registrationEndTime":    endTime,
-		"pickCustomerCode":       []any{},
-		"orderSourceCodeList":    []any{},
-		"orderSourceIncludeFlag": 1,
-		"oderType":               1,
-		"numberType":             1,
-		"type":                   "1",
-		"appealStatus":           []any{},
-		"countryId":              "1",
-	}
-
-	body, _ := json.Marshal(payload)
-	req, err := http.NewRequest("POST", workOrderURL, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("content-type", "application/json;charset=UTF-8")
-	setJMSHeaders(
-		req,
-		token,
-		"ordinaryOrder",
-		"%E6%9C%8D%E5%8A%A1%E8%B4%A8%E9%87%8F%3E%E5%AE%A2%E6%9C%8D%3E%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86%3E%E6%99%AE%E9%80%9A%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86",
-	)
-
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-
-	var parsed apiResponse
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, err
-	}
-	return &parsed, nil
-}
-
-func fetchFilteredRows(token, dateStr string) (int, []RowView, error) {
-	startTime := dateStr + " 00:00:00"
-	endTime := dateStr + " 23:59:59"
-
-	rows := []RowView{}
-	totalFetched := 0
-
-	for page := 1; ; page++ {
-		res, err := fetchPage(token, startTime, endTime, page)
-		if err != nil {
-			return totalFetched, nil, err
-		}
-		records := res.Data.Records
-		totalFetched += len(records)
-
-		for _, r := range records {
-			if !matchesRequiredDP(r) {
-				continue
-			}
-			rows = append(rows, RowView{
-				KodeTiket:           strVal(r, "workOrderNo", ""),
-				NoWaybill:           strVal(r, "waybillNo", ""),
-				StatusTiket:         strVal(r, "statusName", ""),
-				TotalWaktuTicketing: strVal(r, "totalDurationStr", "totalDuration"),
-				SisaWaktuRespons:    strVal(r, "surplusProcessTime", ""),
-				DPPenerima:          strVal(r, "acceptNetworkName", ""),
-				DPPenanggungJawab1:  strVal(r, "dutyNetworkName", ""),
-				DPPenanggungJawab2:  strVal(r, "secondDutyNetworkName", ""),
-				DPRegister:          strVal(r, "registrationNetworkName", ""),
-				DPPenerimaOriginal:  strVal(r, "oldAcceptNetworkName", ""),
-				AsignDPPenanggung:   strVal(r, "transferNetworkName", ""),
-				DPPenangananPertama: strVal(r, "firstProcessNetworkName", ""),
-				DPAjubanding:        strVal(r, "appealNetworkName", ""),
-				TingkatUrgency:      strVal(r, "emergencyLevelName", ""),
-			})
-		}
-
-		if len(records) < pageSize || totalFetched >= res.Data.Total {
-			break
-		}
-	}
-	return totalFetched, rows, nil
-}
 
 const indexHTML = `<!DOCTYPE html>
 <html lang="id">
@@ -285,7 +27,7 @@ const indexHTML = `<!DOCTYPE html>
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn-light { background: #e2e8f0; color: #0f172a; }
     .btn-light:hover { background: #cbd5e1; }
-    .err { background: #fee2e2; color: #991b1b; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 0.84rem; display: none; }
+    .err { background: #fee2e2; color: #991b1b; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 0.84rem; display: none; word-break: break-word; }
     .wrap { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: auto; max-height: 82vh; }
     table { border-collapse: collapse; width: 100%; font-size: 0.78rem; white-space: nowrap; }
     thead th { position: sticky; top: 0; background: #0f172a; color: #fff; padding: 8px 10px; text-align: left; font-weight: 600; }
@@ -352,7 +94,7 @@ const indexHTML = `<!DOCTYPE html>
   <div id="authModal" class="backdrop">
     <div class="modal">
       <h3>Masukkan AuthToken</h3>
-      <p>AuthToken disimpan di browser kamu dan diverifikasi ke <code>/authn/checkToken</code> sebelum sistem dapat digunakan.</p>
+      <p>AuthToken disimpan di browser kamu dan diverifikasi langsung dari browser ke <code>/authn/checkToken</code> (menghindari blokir WAF).</p>
       <input type="text" id="tokenInput" maxlength="32" placeholder="Masukkan 32 karakter authtoken..." autocomplete="off">
       <div class="modal-row">
         <span>Status: wajib aktif</span>
@@ -367,6 +109,26 @@ const indexHTML = `<!DOCTYPE html>
 
   <script>
     const TOKEN_KEY = 'jnt_pending_authtoken';
+    const CHECK_TOKEN_URL = 'https://jmsgw.jntexpress.id/authn/checkToken';
+    const WORK_ORDER_URL = 'https://jmsgw.jntexpress.id/servicequality/workOrder/page';
+    const PAGE_SIZE = 100;
+
+    // Wajib ada minimal di salah satu kolom DP agar baris ditampilkan
+    const REQUIRED_DPS = [
+      'TCCLP241', 'ADIPALA', 'CILACAP', 'CLP03A', 'KROYA', 'MERTASINGA', 'NUSAWUNGU'
+    ];
+
+    const DP_COLUMNS = [
+      'acceptNetworkName',
+      'dutyNetworkName',
+      'secondDutyNetworkName',
+      'registrationNetworkName',
+      'oldAcceptNetworkName',
+      'transferNetworkName',
+      'firstProcessNetworkName',
+      'appealNetworkName'
+    ];
+
     const dateInput = document.getElementById('dateInput');
     const metaText = document.getElementById('metaText');
     const tokenShort = document.getElementById('tokenShort');
@@ -392,11 +154,29 @@ const indexHTML = `<!DOCTYPE html>
     dateInput.value = getTodayWIB();
 
     function esc(s) {
-      return String(s == null ? '' : s)
+      return String(s == null || s === '' ? '-' : s)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+    }
+
+    function strVal(row, key, fallbackKey) {
+      let v = row && row[key];
+      if ((v === undefined || v === null || String(v).trim() === '') && fallbackKey) {
+        v = row && row[fallbackKey];
+      }
+      return (v === undefined || v === null || String(v).trim() === '') ? '-' : String(v).trim();
+    }
+
+    function matchesRequiredDP(row) {
+      for (const col of DP_COLUMNS) {
+        const raw = row && row[col];
+        if (!raw) continue;
+        const val = String(raw).trim().toUpperCase();
+        if (REQUIRED_DPS.includes(val)) return true;
+      }
+      return false;
     }
 
     function showAuthModal(msg) {
@@ -422,66 +202,138 @@ const indexHTML = `<!DOCTYPE html>
     }
 
     async function verifyToken(token) {
-      const res = await fetch('/api/check-token', {
+      const res = await fetch(CHECK_TOKEN_URL, {
         method: 'GET',
-        headers: { 'X-Auth-Token': token }
+        headers: {
+          'accept': 'application/json, text/plain, */*',
+          'lang': 'ID',
+          'langtype': 'ID',
+          'routename': 'checkToken',
+          'timezone': 'GMT+0700',
+          'authtoken': token
+        }
       });
-      return res.json();
+      if (!res.ok) {
+        return { valid: false, message: 'HTTP ' + res.status };
+      }
+      const json = await res.json();
+      if (typeof json.succ === 'boolean') {
+        return { valid: json.succ, message: json.msg || (json.succ ? 'Valid' : 'Token tidak berlaku / expired') };
+      }
+      if (json.code === 1 || json.code === 200 || json.code === 0) {
+        return { valid: true, message: 'Valid' };
+      }
+      return { valid: false, message: json.msg || 'Token tidak berlaku / expired' };
     }
 
     async function loadPendingData() {
-      const token = localStorage.getItem(TOKEN_KEY) || '';
+      const token = (localStorage.getItem(TOKEN_KEY) || '').trim();
       if (!token) {
         showAuthModal('');
         return;
       }
+
       const dateStr = dateInput.value || getTodayWIB();
+      const startTime = dateStr + ' 00:00:00';
+      const endTime = dateStr + ' 23:59:59';
+
       errBox.style.display = 'none';
       btnRefresh.disabled = true;
       metaText.textContent = 'Menarik data pending tanggal ' + dateStr + '...';
-      tbody.innerHTML = '<tr><td colspan="15" class="empty">Memuat data dari server JMS...</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="15" class="empty">Memuat data langsung dari JMS...</td></tr>';
+
+      const matched = [];
+      let totalFetched = 0;
+      let total = null;
+      let current = 1;
 
       try {
-        const res = await fetch('/api/pending?date=' + encodeURIComponent(dateStr), {
-          headers: { 'X-Auth-Token': token }
-        });
-        const data = await res.json();
-        if (res.status === 401) {
-          localStorage.removeItem(TOKEN_KEY);
-          showAuthModal(data.error || 'Token sudah expired, silakan masukkan token baru.');
-          return;
-        }
-        if (!res.ok) {
-          throw new Error(data.error || ('HTTP ' + res.status));
+        while (true) {
+          metaText.textContent = 'Menarik halaman ' + current + '... terkumpul ' + totalFetched + (total !== null ? ' / ' + total : '');
+          const res = await fetch(WORK_ORDER_URL, {
+            method: 'POST',
+            headers: {
+              'accept': 'application/json, text/plain, */*',
+              'content-type': 'application/json;charset=UTF-8',
+              'lang': 'ID',
+              'langtype': 'ID',
+              'routename': 'ordinaryOrder',
+              'routernamelist': '%E6%9C%8D%E5%8A%A1%E8%B4%A8%E9%87%8F%3E%E5%AE%A2%E6%9C%8D%3E%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86%3E%E6%99%AE%E9%80%9A%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86',
+              'timezone': 'GMT+0700',
+              'authtoken': token
+            },
+            body: JSON.stringify({
+              current: current,
+              size: PAGE_SIZE,
+              statusList: [2],
+              otherType: 0,
+              orderNoList: [],
+              timeType: 1,
+              searchTime: [startTime, endTime],
+              registrationStartTime: startTime,
+              registrationEndTime: endTime,
+              pickCustomerCode: [],
+              orderSourceCodeList: [],
+              orderSourceIncludeFlag: 1,
+              oderType: 1,
+              numberType: 1,
+              type: '1',
+              appealStatus: [],
+              countryId: '1'
+            })
+          });
+
+          if (res.status === 401) {
+            localStorage.removeItem(TOKEN_KEY);
+            showAuthModal('Token expired. Silakan masukkan token baru.');
+            return;
+          }
+          if (!res.ok) {
+            throw new Error('HTTP ' + res.status);
+          }
+
+          const json = await res.json();
+          const data = (json && json.data) ? json.data : {};
+          const records = Array.isArray(data.records) ? data.records : [];
+          if (total === null && typeof data.total === 'number') total = data.total;
+
+          totalFetched += records.length;
+          for (const r of records) {
+            if (matchesRequiredDP(r)) matched.push(r);
+          }
+
+          if (records.length === 0 || records.length < PAGE_SIZE) break;
+          if (total !== null && totalFetched >= total) break;
+          current += 1;
         }
 
-        metaText.innerHTML = 'Tanggal: <strong>' + esc(data.date) + '</strong> • Total Ditarik: <strong>' + data.totalFetched + '</strong> • Ditampilkan (Filter OR DP): <strong>' + data.totalMatched + '</strong>';
-        if (!data.rows || data.rows.length === 0) {
+        metaText.innerHTML = 'Tanggal: <strong>' + esc(dateStr) + '</strong> • Total Ditarik: <strong>' + totalFetched + '</strong> • Ditampilkan (Filter OR DP): <strong>' + matched.length + '</strong>';
+        if (matched.length === 0) {
           tbody.innerHTML = '<tr><td colspan="15" class="empty">Tidak ada tiket pending yang cocok dengan filter DP pada tanggal ini.</td></tr>';
           return;
         }
 
-        tbody.innerHTML = data.rows.map(function (r, idx) {
+        tbody.innerHTML = matched.map(function (r, idx) {
           return '<tr>' +
             '<td>' + (idx + 1) + '</td>' +
-            '<td>' + esc(r.kodeTiket) + '</td>' +
-            '<td>' + esc(r.noWaybill) + '</td>' +
-            '<td><span class="badge">' + esc(r.statusTiket) + '</span></td>' +
-            '<td>' + esc(r.totalWaktuTicketing) + '</td>' +
-            '<td>' + esc(r.sisaWaktuRespons) + '</td>' +
-            '<td>' + esc(r.dpPenerima) + '</td>' +
-            '<td>' + esc(r.dpPenanggungJawab1) + '</td>' +
-            '<td>' + esc(r.dpPenanggungJawab2) + '</td>' +
-            '<td>' + esc(r.dpRegister) + '</td>' +
-            '<td>' + esc(r.dpPenerimaOriginal) + '</td>' +
-            '<td>' + esc(r.asignDpPenanggung) + '</td>' +
-            '<td>' + esc(r.dpPenangananPertama) + '</td>' +
-            '<td>' + esc(r.dpAjubanding) + '</td>' +
-            '<td>' + esc(r.tingkatUrgency) + '</td>' +
+            '<td>' + esc(strVal(r, 'workOrderNo')) + '</td>' +
+            '<td>' + esc(strVal(r, 'waybillNo')) + '</td>' +
+            '<td><span class="badge">' + esc(strVal(r, 'statusName')) + '</span></td>' +
+            '<td>' + esc(strVal(r, 'totalDurationStr', 'totalDuration')) + '</td>' +
+            '<td>' + esc(strVal(r, 'surplusProcessTime')) + '</td>' +
+            '<td>' + esc(strVal(r, 'acceptNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'dutyNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'secondDutyNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'registrationNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'oldAcceptNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'transferNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'firstProcessNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'appealNetworkName')) + '</td>' +
+            '<td>' + esc(strVal(r, 'emergencyLevelName')) + '</td>' +
           '</tr>';
         }).join('');
       } catch (err) {
-        errBox.textContent = err.message;
+        errBox.textContent = 'Gagal memuat data: ' + err.message;
         errBox.style.display = 'block';
         metaText.textContent = 'Gagal memuat data.';
         tbody.innerHTML = '<tr><td colspan="15" class="empty">Gagal memuat data.</td></tr>';
@@ -506,7 +358,7 @@ const indexHTML = `<!DOCTYPE html>
       try {
         const result = await verifyToken(token);
         if (!result.valid) {
-          showAuthModal(result.message || 'AuthToken tidak berlaku atau expired.');
+          showAuthModal(result.message);
           return;
         }
         localStorage.setItem(TOKEN_KEY, token);
@@ -515,7 +367,7 @@ const indexHTML = `<!DOCTYPE html>
         hideAuthModal(token);
         loadPendingData();
       } catch (e) {
-        showAuthModal('Gagal memverifikasi token: ' + e.message);
+        showAuthModal('Gagal verifikasi: ' + e.message);
       } finally {
         btnVerify.disabled = false;
         btnVerify.textContent = 'Verifikasi & Masuk';
@@ -544,7 +396,7 @@ const indexHTML = `<!DOCTYPE html>
         if (!result.valid) {
           localStorage.removeItem(TOKEN_KEY);
           metaText.textContent = 'AuthToken sudah tidak berlaku.';
-          showAuthModal(result.message || 'AuthToken tersimpan sudah expired. Silakan input token baru.');
+          showAuthModal(result.message);
           return;
         }
         hideAuthModal(saved);
@@ -558,7 +410,6 @@ const indexHTML = `<!DOCTYPE html>
 </html>`
 
 func main() {
-	loc := time.FixedZone("WIB", 7*3600)
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
 		port = "8080"
@@ -567,44 +418,6 @@ func main() {
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, indexHTML)
-	})
-
-	http.HandleFunc("/api/check-token", func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimSpace(r.Header.Get("X-Auth-Token"))
-		if token == "" {
-			writeJSON(w, http.StatusOK, map[string]any{"valid": false, "message": "AuthToken kosong"})
-			return
-		}
-		valid, msg := checkAuthToken(token)
-		writeJSON(w, http.StatusOK, map[string]any{"valid": valid, "message": msg})
-	})
-
-	http.HandleFunc("/api/pending", func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimSpace(r.Header.Get("X-Auth-Token"))
-		if token == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "AuthToken belum diisi"})
-			return
-		}
-		valid, msg := checkAuthToken(token)
-		if !valid {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": msg})
-			return
-		}
-		dateStr := strings.TrimSpace(r.URL.Query().Get("date"))
-		if dateStr == "" {
-			dateStr = time.Now().In(loc).Format("2006-01-02")
-		}
-		fetched, rows, err := fetchFilteredRows(token, dateStr)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"date":         dateStr,
-			"totalFetched": fetched,
-			"totalMatched": len(rows),
-			"rows":         rows,
-		})
 	})
 
 	fmt.Printf("Monitoring Tiket Pending berjalan di http://localhost:%s\n", port)
