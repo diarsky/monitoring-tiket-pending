@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monitoring Tiket Pending</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="head">
+    <div>
+      <h2>Monitoring Tiket Pending</h2>
+      <div class="meta" id="metaText">Memeriksa sesi AuthToken...</div>
+    </div>
+    <div class="bar">
+      <span id="tokenShort" class="token-pill" style="display:none;"></span>
+      <input type="date" id="dateInput">
+      <button id="btnRefresh" disabled>Refresh</button>
+      <button id="btnLogout" class="btn-light" style="display:none;">Ganti Token</button>
+    </div>
+  </div>
+
+  <div id="errBox" class="err"></div>
+
+  <div id="cardsContainer" class="cards-grid">
+    <div class="empty">Menunggu verifikasi AuthToken...</div>
+  </div>
+
+  <!-- MODAL INPUT AUTHTOKEN -->
+  <div id="authModal" class="backdrop">
+    <div class="modal">
+      <h3>Masukkan AuthToken</h3>
+      <p>AuthToken disimpan di browser kamu dan diverifikasi langsung dari browser ke <code>/authn/checkToken</code>.</p>
+      <input type="text" id="tokenInput" maxlength="32" placeholder="Masukkan 32 karakter authtoken..." autocomplete="off">
+      <div class="modal-row">
+        <span>Status: wajib aktif</span>
+        <span id="tokenLen">0 / 32</span>
+      </div>
+      <div id="modalErr" class="modal-err"></div>
+      <div class="modal-foot">
+        <button id="btnVerify">Verifikasi &amp; Masuk</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
