@@ -105,17 +105,28 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	_ = json.NewEncoder(w).Encode(data)
 }
 
+func setJMSHeaders(req *http.Request, token, routeName, routeNameList string) {
+	req.Header.Set("accept", "application/json, text/plain, */*")
+	req.Header.Set("accept-language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+	req.Header.Set("authtoken", token)
+	req.Header.Set("lang", "ID")
+	req.Header.Set("langtype", "ID")
+	req.Header.Set("origin", "https://jms.jntexpress.id")
+	req.Header.Set("referer", "https://jms.jntexpress.id/")
+	req.Header.Set("routename", routeName)
+	if routeNameList != "" {
+		req.Header.Set("routernamelist", routeNameList)
+	}
+	req.Header.Set("timezone", "GMT+0700")
+	req.Header.Set("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+}
+
 func checkAuthToken(token string) (bool, string) {
 	req, err := http.NewRequest("GET", checkTokenURL, nil)
 	if err != nil {
 		return false, err.Error()
 	}
-	req.Header.Set("accept", "application/json, text/plain, */*")
-	req.Header.Set("lang", "ID")
-	req.Header.Set("langtype", "ID")
-	req.Header.Set("routename", "checkToken")
-	req.Header.Set("timezone", "GMT+0700")
-	req.Header.Set("authtoken", token)
+	setJMSHeaders(req, token, "checkToken", "")
 
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
@@ -126,7 +137,7 @@ func checkAuthToken(token string) (bool, string) {
 
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Sprintf("HTTP %d", resp.StatusCode)
+		return false, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 
 	var res map[string]any
@@ -181,14 +192,13 @@ func fetchPage(token, startTime, endTime string, current int) (*apiResponse, err
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("accept", "application/json, text/plain, */*")
 	req.Header.Set("content-type", "application/json;charset=UTF-8")
-	req.Header.Set("lang", "ID")
-	req.Header.Set("langtype", "ID")
-	req.Header.Set("routename", "ordinaryOrder")
-	req.Header.Set("routernamelist", "%E6%9C%8D%E5%8A%A1%E8%B4%A8%E9%87%8F%3E%E5%AE%A2%E6%9C%8D%3E%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86%3E%E6%99%AE%E9%80%9A%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86")
-	req.Header.Set("timezone", "GMT+0700")
-	req.Header.Set("authtoken", token)
+	setJMSHeaders(
+		req,
+		token,
+		"ordinaryOrder",
+		"%E6%9C%8D%E5%8A%A1%E8%B4%A8%E9%87%8F%3E%E5%AE%A2%E6%9C%8D%3E%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86%3E%E6%99%AE%E9%80%9A%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86",
+	)
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
@@ -202,7 +212,7 @@ func fetchPage(token, startTime, endTime string, current int) (*apiResponse, err
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 
 	var parsed apiResponse
@@ -284,7 +294,6 @@ const indexHTML = `<!DOCTYPE html>
     .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #ffedd5; color: #c2410c; font-weight: 600; font-size: 0.72rem; }
     .empty { padding: 24px; text-align: center; color: #64748b; }
     .token-pill { font-family: monospace; font-size: 0.76rem; background: #dcfce7; color: #166534; padding: 4px 8px; border-radius: 6px; }
-    /* Modal Gate */
     .backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.72); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 9999; }
     .backdrop.show { display: flex; }
     .modal { background: #fff; width: 100%; max-width: 440px; border-radius: 10px; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); }
@@ -292,7 +301,7 @@ const indexHTML = `<!DOCTYPE html>
     .modal p { margin: 0 0 12px 0; font-size: 0.82rem; color: #475569; line-height: 1.45; }
     .modal input { width: 100%; font-family: monospace; padding: 9px 10px; font-size: 0.85rem; }
     .modal-row { display: flex; justify-content: space-between; font-size: 0.74rem; color: #64748b; margin-top: 6px; }
-    .modal-err { color: #b91c1c; background: #fee2e2; padding: 8px 10px; border-radius: 6px; font-size: 0.78rem; margin-top: 10px; display: none; }
+    .modal-err { color: #b91c1c; background: #fee2e2; padding: 8px 10px; border-radius: 6px; font-size: 0.78rem; margin-top: 10px; display: none; word-break: break-word; }
     .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   </style>
 </head>
@@ -522,7 +531,6 @@ const indexHTML = `<!DOCTYPE html>
       showAuthModal('');
     });
 
-    // Cek otomatis saat halaman pertama dibuka
     (async function boot() {
       const saved = (localStorage.getItem(TOKEN_KEY) || '').trim();
       if (!saved) {
