@@ -1,35 +1,75 @@
 const TOKEN_KEY = 'jnt_pending_authtoken';
 const AUTO_MODE_KEY = 'jnt_pending_auto_mode';
 const AUTO_SEC_KEY = 'jnt_pending_auto_sec';
+const SETTINGS_KEY = 'jnt_pending_settings';
+const TRACKED_KEY = 'jnt_pending_tracked_map';
+const DONE_KEY = 'jnt_pending_done_ids';
 const MIN_INTERVAL_SEC = 10;
 
 const CHECK_TOKEN_URL = 'https://jmsgw.jntexpress.id/authn/checkToken';
 const WORK_ORDER_URL = 'https://jmsgw.jntexpress.id/servicequality/workOrder/page';
 const PAGE_SIZE = 100;
 
-// Wajib ada minimal di salah satu kolom DP agar kartu ditampilkan
-const REQUIRED_DPS = [
+const DEFAULT_REQUIRED_DPS = [
   'TCCLP241', 'ADIPALA', 'CILACAP', 'CLP03A', 'KROYA', 'MERTASINGA', 'NUSAWUNGU'
 ];
 
-const DP_COLUMNS = [
-  'acceptNetworkName',
-  'dutyNetworkName',
-  'secondDutyNetworkName',
-  'registrationNetworkName',
-  'oldAcceptNetworkName',
-  'transferNetworkName',
-  'firstProcessNetworkName',
-  'appealNetworkName'
+const ALL_DP_COLUMNS = [
+  { key: 'acceptNetworkName', label: 'DP Penerima' },
+  { key: 'dutyNetworkName', label: 'DP Penanggungjawab 1' },
+  { key: 'secondDutyNetworkName', label: 'DP Penanggungjawab 2' },
+  { key: 'registrationNetworkName', label: 'DP Register' },
+  { key: 'oldAcceptNetworkName', label: 'DP Penerima Original' },
+  { key: 'transferNetworkName', label: 'Asign DP Penanggungjawab' },
+  { key: 'firstProcessNetworkName', label: 'DP Penanganan Pertama' },
+  { key: 'appealNetworkName', label: 'DP Ajubanding' }
 ];
+
+function loadJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return fallback;
+}
+
+function loadSettings() {
+  const parsed = loadJSON(SETTINGS_KEY, {});
+  return {
+    requiredDPs: Array.isArray(parsed.requiredDPs) && parsed.requiredDPs.length
+      ? parsed.requiredDPs
+      : DEFAULT_REQUIRED_DPS.slice(),
+    activeColumns: Array.isArray(parsed.activeColumns) && parsed.activeColumns.length
+      ? parsed.activeColumns
+      : ALL_DP_COLUMNS.map(c => c.key),
+    soundEnabled: parsed.soundEnabled !== false
+  };
+}
+
+let settings = loadSettings();
+// Simpan tiket yang pernah tampil & belum di-marking Done: { [ticketId]: { record, lastSeen } }
+let trackedMap = loadJSON(TRACKED_KEY, {});
+// Daftar ticketId yang sudah di-marking Done oleh pengguna
+let doneIds = new Set(loadJSON(DONE_KEY, []));
+
+function saveState() {
+  localStorage.setItem(TRACKED_KEY, JSON.stringify(trackedMap));
+  localStorage.setItem(DONE_KEY, JSON.stringify(Array.from(doneIds)));
+}
 
 const metaText = document.getElementById('metaText');
 const btnMode = document.getElementById('btnMode');
 const intervalInput = document.getElementById('intervalInput');
 const btnRefresh = document.getElementById('btnRefresh');
+const btnSettings = document.getElementById('btnSettings');
 const btnLogout = document.getElementById('btnLogout');
 const errBox = document.getElementById('errBox');
-const cardsContainer = document.getElementById('cardsContainer');
+
+const freshContainer = document.getElementById('freshContainer');
+const freshCount = document.getElementById('freshCount');
+const staleSection = document.getElementById('staleSection');
+const staleContainer = document.getElementById('staleContainer');
+const staleCount = document.getElementById('staleCount');
 
 const authModal = document.getElementById('authModal');
 const tokenInput = document.getElementById('tokenInput');
@@ -37,11 +77,52 @@ const tokenLen = document.getElementById('tokenLen');
 const modalErr = document.getElementById('modalErr');
 const btnVerify = document.getElementById('btnVerify');
 
+const settingsModal = document.getElementById('settingsModal');
+const btnCloseSettings = document.getElementById('btnCloseSettings');
+const dpListInput = document.getElementById('dpListInput');
+const dpColsList = document.getElementById('dpColsList');
+const soundToggle = document.getElementById('soundToggle');
+const btnTestSound = document.getElementById('btnTestSound');
+const btnResetSettings = document.getElementById('btnResetSettings');
+const btnSaveSettings = document.getElementById('btnSaveSettings');
+
+let audioCtx = null;
+
+function playAlertSound(force) {
+  if (!force && !settings.soundEnabled) return;
+  try {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+    const now = audioCtx.currentTime;
+    [0, 0.22, 0.44].forEach(function (offset) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(1100, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(650, now + offset + 0.16);
+
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.6, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.19);
+    });
+  } catch (e) {}
+}
+
 let autoEnabled = localStorage.getItem(AUTO_MODE_KEY) !== '0';
 let intervalSec = Math.max(MIN_INTERVAL_SEC, parseInt(localStorage.getItem(AUTO_SEC_KEY) || '10', 10) || 10);
 let countdown = intervalSec;
 let timerHandle = null;
 let isLoading = false;
+let lastFreshIds = new Set();
 
 intervalInput.value = intervalSec;
 
@@ -76,13 +157,19 @@ function strVal(row, key, fallbackKey) {
   return (v === undefined || v === null || String(v).trim() === '') ? '-' : String(v).trim();
 }
 
+function getTicketId(row) {
+  const wo = strVal(row, 'workOrderNo');
+  if (wo !== '-') return wo;
+  return strVal(row, 'waybillNo');
+}
+
 function isTargetDP(val) {
   if (!val || val === '-') return false;
-  return REQUIRED_DPS.includes(String(val).trim().toUpperCase());
+  return settings.requiredDPs.includes(String(val).trim().toUpperCase());
 }
 
 function matchesRequiredDP(row) {
-  for (const col of DP_COLUMNS) {
+  for (const col of settings.activeColumns) {
     const raw = row && row[col];
     if (!raw) continue;
     if (isTargetDP(raw)) return true;
@@ -96,6 +183,111 @@ function renderDPItem(label, val) {
     '<div class="kv-label">' + esc(label) + '</div>' +
     '<div class="kv-val">' + esc(val) + '</div>' +
   '</div>';
+}
+
+function buildCardHTML(entry, idx, isStale) {
+  const r = entry.record;
+  const tid = getTicketId(r);
+  const urgency = strVal(r, 'emergencyLevelName');
+  return '<div class="card' + (isStale ? ' stale-card' : '') + '">' +
+    '<div class="card-head">' +
+      '<div>' +
+        '<span class="card-idx">#' + (idx + 1) + (isStale ? ' • LAMA' : '') + '</span>' +
+        '<div class="card-title">' + esc(strVal(r, 'workOrderNo')) + '</div>' +
+        '<div class="card-sub">AWB: ' + esc(strVal(r, 'waybillNo')) + '</div>' +
+      '</div>' +
+      '<div class="badges">' +
+        '<span class="badge">' + esc(strVal(r, 'statusName')) + '</span>' +
+        (urgency !== '-' ? '<span class="badge badge-urg">' + esc(urgency) + '</span>' : '') +
+      '</div>' +
+    '</div>' +
+    '<div class="time-box">' +
+      '<div>' +
+        '<div class="kv-label">Total Waktu Ticketing</div>' +
+        '<div class="kv-val">' + esc(strVal(r, 'totalDurationStr', 'totalDuration')) + '</div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="kv-label">Sisa Waktu Respons</div>' +
+        '<div class="kv-val">' + esc(strVal(r, 'surplusProcessTime')) + '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="dp-grid">' +
+      renderDPItem('DP Penerima', strVal(r, 'acceptNetworkName')) +
+      renderDPItem('DP Penanggungjawab 1', strVal(r, 'dutyNetworkName')) +
+      renderDPItem('DP Penanggungjawab 2', strVal(r, 'secondDutyNetworkName')) +
+      renderDPItem('DP Register', strVal(r, 'registrationNetworkName')) +
+      renderDPItem('DP Penerima Original', strVal(r, 'oldAcceptNetworkName')) +
+      renderDPItem('Asign DP Penanggungjawab', strVal(r, 'transferNetworkName')) +
+      renderDPItem('DP Penanganan Pertama', strVal(r, 'firstProcessNetworkName')) +
+      renderDPItem('DP Ajubanding', strVal(r, 'appealNetworkName')) +
+    '</div>' +
+    '<div class="card-foot">' +
+      '<span class="seen-time">Terlihat: ' + esc(entry.lastSeen) + '</span>' +
+      '<button type="button" class="btn-done" data-done-id="' + esc(tid) + '">Done ✓</button>' +
+    '</div>' +
+  '</div>';
+}
+
+function renderSections() {
+  const freshEntries = [];
+  const staleEntries = [];
+
+  Object.keys(trackedMap).forEach(function (id) {
+    if (doneIds.has(id)) return;
+    if (lastFreshIds.has(id)) {
+      freshEntries.push(trackedMap[id]);
+    } else {
+      staleEntries.push(trackedMap[id]);
+    }
+  });
+
+  freshCount.textContent = freshEntries.length;
+  if (freshEntries.length === 0) {
+    freshContainer.innerHTML = '<div class="empty">Tidak ada data fresh yang cocok dengan filter DP saat ini.</div>';
+  } else {
+    freshContainer.innerHTML = freshEntries.map(function (entry, idx) {
+      return buildCardHTML(entry, idx, false);
+    }).join('');
+  }
+
+  staleCount.textContent = staleEntries.length;
+  if (staleEntries.length === 0) {
+    staleSection.style.display = 'none';
+    staleContainer.innerHTML = '';
+  } else {
+    staleSection.style.display = 'block';
+    staleContainer.innerHTML = staleEntries.map(function (entry, idx) {
+      return buildCardHTML(entry, idx, true);
+    }).join('');
+  }
+}
+
+document.addEventListener('click', function (e) {
+  const btn = e.target.closest('[data-done-id]');
+  if (!btn) return;
+  const id = btn.getAttribute('data-done-id');
+  if (!id) return;
+  doneIds.add(id);
+  delete trackedMap[id];
+  saveState();
+  renderSections();
+});
+
+function openSettingsModal() {
+  dpListInput.value = settings.requiredDPs.join(', ');
+  dpColsList.innerHTML = ALL_DP_COLUMNS.map(function (c) {
+    const checked = settings.activeColumns.includes(c.key) ? ' checked' : '';
+    return '<label class="check-item">' +
+      '<input type="checkbox" value="' + esc(c.key) + '"' + checked + '>' +
+      '<span>' + esc(c.label) + '</span>' +
+    '</label>';
+  }).join('');
+  soundToggle.checked = settings.soundEnabled;
+  settingsModal.classList.add('show');
+}
+
+function closeSettingsModal() {
+  settingsModal.classList.remove('show');
 }
 
 function stopAutoTimer() {
@@ -200,7 +392,8 @@ async function loadPendingData() {
   btnRefresh.classList.add('spin');
   metaText.textContent = 'Memuat...';
 
-  const matched = [];
+  const nowTime = getNowTime();
+  const newFreshIds = new Set();
   let totalFetched = 0;
   let total = null;
   let current = 1;
@@ -256,7 +449,11 @@ async function loadPendingData() {
 
       totalFetched += records.length;
       for (const r of records) {
-        if (matchesRequiredDP(r)) matched.push(r);
+        if (!matchesRequiredDP(r)) continue;
+        const tid = getTicketId(r);
+        if (doneIds.has(tid)) continue;
+        newFreshIds.add(tid);
+        trackedMap[tid] = { record: r, lastSeen: nowTime };
       }
 
       if (records.length === 0 || records.length < PAGE_SIZE) break;
@@ -264,55 +461,21 @@ async function loadPendingData() {
       current += 1;
     }
 
-    metaText.innerHTML = 'Ditarik: <strong>' + totalFetched + '</strong> • Tampil: <strong>' + matched.length + '</strong> • ' + getNowTime();
+    lastFreshIds = newFreshIds;
+    saveState();
+    renderSections();
+
+    metaText.innerHTML = 'Ditarik: <strong>' + totalFetched + '</strong> • Fresh: <strong>' + newFreshIds.size + '</strong> • ' + nowTime;
     metaText.style.color = '#16a34a';
     setTimeout(function () { metaText.style.color = ''; }, 800);
 
-    if (matched.length === 0) {
-      cardsContainer.innerHTML = '<div class="empty">Tidak ada tiket pending yang cocok dengan filter DP hari ini.</div>';
-      return;
+    if (newFreshIds.size > 0) {
+      playAlertSound(false);
     }
-
-    cardsContainer.innerHTML = matched.map(function (r, idx) {
-      const urgency = strVal(r, 'emergencyLevelName');
-      return '<div class="card">' +
-        '<div class="card-head">' +
-          '<div>' +
-            '<span class="card-idx">#' + (idx + 1) + '</span>' +
-            '<div class="card-title">' + esc(strVal(r, 'workOrderNo')) + '</div>' +
-            '<div class="card-sub">AWB: ' + esc(strVal(r, 'waybillNo')) + '</div>' +
-          '</div>' +
-          '<div class="badges">' +
-            '<span class="badge">' + esc(strVal(r, 'statusName')) + '</span>' +
-            (urgency !== '-' ? '<span class="badge badge-urg">' + esc(urgency) + '</span>' : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="time-box">' +
-          '<div>' +
-            '<div class="kv-label">Total Waktu Ticketing</div>' +
-            '<div class="kv-val">' + esc(strVal(r, 'totalDurationStr', 'totalDuration')) + '</div>' +
-          '</div>' +
-          '<div>' +
-            '<div class="kv-label">Sisa Waktu Respons</div>' +
-            '<div class="kv-val">' + esc(strVal(r, 'surplusProcessTime')) + '</div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="dp-grid">' +
-          renderDPItem('DP Penerima', strVal(r, 'acceptNetworkName')) +
-          renderDPItem('DP Penanggungjawab 1', strVal(r, 'dutyNetworkName')) +
-          renderDPItem('DP Penanggungjawab 2', strVal(r, 'secondDutyNetworkName')) +
-          renderDPItem('DP Register', strVal(r, 'registrationNetworkName')) +
-          renderDPItem('DP Penerima Original', strVal(r, 'oldAcceptNetworkName')) +
-          renderDPItem('Asign DP Penanggungjawab', strVal(r, 'transferNetworkName')) +
-          renderDPItem('DP Penanganan Pertama', strVal(r, 'firstProcessNetworkName')) +
-          renderDPItem('DP Ajubanding', strVal(r, 'appealNetworkName')) +
-        '</div>' +
-      '</div>';
-    }).join('');
   } catch (err) {
     errBox.textContent = 'Gagal memuat data: ' + err.message;
     errBox.style.display = 'block';
-    metaText.textContent = 'Gagal memuat • ' + getNowTime();
+    metaText.textContent = 'Gagal memuat • ' + nowTime;
   } finally {
     isLoading = false;
     btnRefresh.disabled = false;
@@ -323,6 +486,43 @@ async function loadPendingData() {
     }
   }
 }
+
+btnSettings.addEventListener('click', openSettingsModal);
+btnCloseSettings.addEventListener('click', closeSettingsModal);
+settingsModal.addEventListener('click', function (e) {
+  if (e.target === settingsModal) closeSettingsModal();
+});
+btnTestSound.addEventListener('click', function () {
+  playAlertSound(true);
+});
+btnResetSettings.addEventListener('click', function () {
+  settings = {
+    requiredDPs: DEFAULT_REQUIRED_DPS.slice(),
+    activeColumns: ALL_DP_COLUMNS.map(c => c.key),
+    soundEnabled: true
+  };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  openSettingsModal();
+});
+btnSaveSettings.addEventListener('click', function () {
+  const dps = dpListInput.value
+    .split(/[\n,]+/)
+    .map(function (s) { return s.trim().toUpperCase(); })
+    .filter(Boolean);
+  const cols = Array.from(dpColsList.querySelectorAll('input[type="checkbox"]:checked'))
+    .map(function (el) { return el.value; });
+
+  settings = {
+    requiredDPs: dps.length ? dps : DEFAULT_REQUIRED_DPS.slice(),
+    activeColumns: cols.length ? cols : ALL_DP_COLUMNS.map(c => c.key),
+    soundEnabled: soundToggle.checked
+  };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  closeSettingsModal();
+  if (localStorage.getItem(TOKEN_KEY)) {
+    loadPendingData();
+  }
+});
 
 btnMode.addEventListener('click', function () {
   autoEnabled = !autoEnabled;
@@ -394,13 +594,15 @@ btnRefresh.addEventListener('click', loadPendingData);
 btnLogout.addEventListener('click', function () {
   stopAutoTimer();
   localStorage.removeItem(TOKEN_KEY);
-  cardsContainer.innerHTML = '<div class="empty">Menunggu verifikasi AuthToken...</div>';
+  freshContainer.innerHTML = '<div class="empty">Menunggu verifikasi AuthToken...</div>';
+  staleSection.style.display = 'none';
   metaText.textContent = 'Token dihapus.';
   showAuthModal('');
 });
 
 (async function boot() {
   updateModeUI();
+  renderSections();
   const saved = (localStorage.getItem(TOKEN_KEY) || '').trim();
   if (!saved) {
     metaText.textContent = 'AuthToken belum tersedia.';
