@@ -87,9 +87,10 @@ const btnResetSettings = document.getElementById('btnResetSettings');
 const btnSaveSettings = document.getElementById('btnSaveSettings');
 
 let audioCtx = null;
+let alarmLoopTimer = null;
+let isAlarmRinging = false;
 
-function playAlertSound(force) {
-  if (!force && !settings.soundEnabled) return;
+function playSingleSirenBurst() {
   try {
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -98,23 +99,50 @@ function playAlertSound(force) {
       audioCtx.resume();
     }
     const now = audioCtx.currentTime;
-    [0, 0.22, 0.44].forEach(function (offset) {
+    // Sirine 2-nada cepat & kencang (ala alarm darurat)
+    const freqs = [1450, 880, 1450, 880];
+    freqs.forEach(function (f, i) {
+      const start = now + i * 0.16;
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(1100, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(650, now + offset + 0.16);
 
-      gain.gain.setValueAtTime(0.001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.6, now + offset + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, start);
+      osc.frequency.linearRampToValueAtTime(i % 2 === 0 ? 1700 : 620, start + 0.15);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.85, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.155);
 
       osc.connect(gain);
       gain.connect(audioCtx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.19);
+      osc.start(start);
+      osc.stop(start + 0.16);
     });
   } catch (e) {}
+}
+
+function playAlertSound(force) {
+  if (!force && !settings.soundEnabled) return;
+  if (isAlarmRinging) return; // Sudah bunyi, jangan tumpuk timer
+
+  isAlarmRinging = true;
+  if (btnStopAlarm) btnStopAlarm.style.display = 'inline-flex';
+  playSingleSirenBurst();
+  alarmLoopTimer = setInterval(playSingleSirenBurst, 750);
+}
+
+function stopAlertSound() {
+  isAlarmRinging = false;
+  if (alarmLoopTimer) {
+    clearInterval(alarmLoopTimer);
+    alarmLoopTimer = null;
+  }
+  if (btnStopAlarm) btnStopAlarm.style.display = 'none';
+}
+
+if (btnStopAlarm) {
+  btnStopAlarm.addEventListener('click', stopAlertSound);
 }
 
 let autoEnabled = localStorage.getItem(AUTO_MODE_KEY) !== '0';
