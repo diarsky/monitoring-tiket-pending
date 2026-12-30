@@ -489,3 +489,43 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-done:hover {
   background: #15803d;
 }
+
+.modal input[type="text"] {
+  width: 100%;
+  font-family: monospace;
+  padding: 9px 10px;
+  font-size: 0.85rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.modal input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.check-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: #1e293b;
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.switch-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #1e293b;
+  cursor: pointer;
+  margin: 0;
+}
