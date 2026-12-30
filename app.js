@@ -37,8 +37,8 @@ const tokenLen = document.getElementById('tokenLen');
 const modalErr = document.getElementById('modalErr');
 const btnVerify = document.getElementById('btnVerify');
 
-let autoEnabled = localStorage.getItem(AUTO_MODE_KEY) === '1';
-let intervalSec = Math.max(MIN_INTERVAL_SEC, parseInt(localStorage.getItem(AUTO_SEC_KEY) || '30', 10) || 30);
+let autoEnabled = localStorage.getItem(AUTO_MODE_KEY) !== '0';
+let intervalSec = Math.max(MIN_INTERVAL_SEC, parseInt(localStorage.getItem(AUTO_SEC_KEY) || '10', 10) || 10);
 let countdown = intervalSec;
 let timerHandle = null;
 let isLoading = false;
@@ -265,6 +265,9 @@ async function loadPendingData() {
     }
 
     metaText.innerHTML = 'Ditarik: <strong>' + totalFetched + '</strong> • Tampil: <strong>' + matched.length + '</strong> • ' + getNowTime();
+    metaText.style.color = '#16a34a';
+    setTimeout(function () { metaText.style.color = ''; }, 800);
+
     if (matched.length === 0) {
       cardsContainer.innerHTML = '<div class="empty">Tidak ada tiket pending yang cocok dengan filter DP hari ini.</div>';
       return;
@@ -332,7 +335,17 @@ btnMode.addEventListener('click', function () {
   }
 });
 
-intervalInput.addEventListener('change', function () {
+intervalInput.addEventListener('input', function () {
+  let val = parseInt(intervalInput.value, 10);
+  if (isNaN(val) || val < MIN_INTERVAL_SEC) return;
+  intervalSec = val;
+  localStorage.setItem(AUTO_SEC_KEY, String(val));
+  if (autoEnabled) {
+    startAutoTimer();
+  }
+});
+
+intervalInput.addEventListener('blur', function () {
   let val = parseInt(intervalInput.value, 10);
   if (isNaN(val) || val < MIN_INTERVAL_SEC) val = MIN_INTERVAL_SEC;
   intervalSec = val;
