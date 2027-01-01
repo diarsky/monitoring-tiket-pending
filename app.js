@@ -70,7 +70,11 @@ let trashMap = loadJSON('jnt_pending_trash_map', {});
 deletedIds.forEach(function (id) {
   if (!trashMap[id]) trashMap[id] = { record: { workOrderNo: id }, deletedAt: '-' };
 });
+// '' = pending saja (default), '*' = semua status, '1'..'5' = kode status sistem
+const STATUS_CODES = [1, 2, 3, 4, 5];
 let statusChoice = '';
+// Tiket hari ini dari semua status (request tanpa statusList)
+let allRecords = new Map();
 let activeTab = 'aktif';
 let confirmDeleteId = '';
 let isRefreshingDone = false;
@@ -382,39 +386,24 @@ function renderList(container, entries, isStale, isDone) {
 }
 
 function matchesStatus(entry) {
-  return !statusChoice || strVal(entry.record, 'statusName') === statusChoice;
-}
-
-function updateStatusOptions() {
-  const names = new Set(statusChoice ? [statusChoice] : []);
-  const add = function (r) { names.add(strVal(r, 'statusName')); };
-  lastRecords.forEach(add);
-  [trackedMap, doneMap, trashMap].forEach(function (map) {
-    Object.keys(map).forEach(function (id) { add(map[id].record); });
-  });
-  const html = '<option value="">Semua status</option>' + Array.from(names).sort().map(function (n) {
-    return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
-  }).join('');
-  const select = document.getElementById('statusFilter');
-  if (select.innerHTML !== html) select.innerHTML = html;
-  select.value = statusChoice;
+  return !statusChoice || statusChoice === '*' || String(entry.record._status) === statusChoice;
 }
 
 document.getElementById('statusFilter').addEventListener('change', function (e) {
   statusChoice = e.target.value;
   renderLimit = PAGE_RENDER;
+  if (statusChoice) refreshDoneStatuses();
   renderSections();
 });
 
 function renderSections() {
-  updateStatusOptions();
   const fresh = [];
   const stale = [];
-  lastRecords.forEach(function (r, id) {
+  (statusChoice ? allRecords : lastRecords).forEach(function (r, id) {
     if (!doneIds.has(id) && !deletedIds.has(id) && isVisible(r)) fresh.push({ record: r, lastSeen: lastLoadTime });
   });
   Object.keys(trackedMap).forEach(function (id) {
-    if (!doneIds.has(id) && !deletedIds.has(id) && !lastRecords.has(id) && isVisible(trackedMap[id].record)) stale.push(trackedMap[id]);
+    if (!doneIds.has(id) && !deletedIds.has(id) && !lastRecords.has(id) && !(statusChoice && allRecords.has(id)) && isVisible(trackedMap[id].record)) stale.push(trackedMap[id]);
   });
 
   const freshShown = fresh.filter(matchesStatus);
@@ -422,7 +411,8 @@ function renderSections() {
   freshCount.textContent = freshShown.length;
   renderList(freshContainer, freshShown, false);
   if (!freshShown.length) {
-    const msg = statusChoice && fresh.length ? 'Tidak ada tiket dengan status ini.'
+    const msg = statusChoice && isRefreshingDone ? 'Memuat tiket...'
+      : statusChoice && fresh.length ? 'Tidak ada tiket dengan status ini.'
       : !lastLoadTime ? 'Data belum dimuat.'
       : settings.filterEnabled && lastRecords.size ? 'Tidak ada tiket yang cocok. Matikan Filter untuk melihat semua.'
       : 'Tidak ada tiket pending hari ini.';
@@ -497,7 +487,7 @@ document.addEventListener('click', function (e) {
     } else {
       confirmDeleteId = '';
       const entry = doneMap[delId] || trackedMap[delId];
-      const record = lastRecords.get(delId) || (entry && entry.record) || { workOrderNo: delId };
+      const record = lastRecords.get(delId) || allRecords.get(delId) || (entry && entry.record) || { workOrderNo: delId };
       trashMap[delId] = { record: record, deletedAt: getTodayWIB() + ' ' + getNowTime(), doneEntry: doneMap[delId] || null };
       deletedIds.add(delId);
       delete trackedMap[delId];
@@ -510,7 +500,7 @@ document.addEventListener('click', function (e) {
   const btn = e.target.closest('[data-done-id]');
   if (!btn) return;
   const id = btn.getAttribute('data-done-id');
-  const record = lastRecords.get(id) || (trackedMap[id] && trackedMap[id].record);
+  const record = lastRecords.get(id) || allRecords.get(id) || (trackedMap[id] && trackedMap[id].record);
   if (!record) return;
   doneIds.add(id);
   doneMap[id] = { record: record, doneAt: getTodayWIB() + ' ' + getNowTime(), checkedAt: lastRecords.has(id) ? lastLoadTime : '', lastSeen: lastLoadTime };
@@ -653,43 +643,73 @@ function requestOrders(token, extra) {
       });
 }
 
-// Tiket Done bisa sudah pindah status, jadi dicari lagi berdasarkan nomornya.
-// Dicoba dengan nomor work order dulu, lalu nomor AWB untuk yang belum ketemu.
+// Diambil per kode status supaya tiap tiket diketahui statusnya
+async function fetchStatuses(token, codes, extra) {
+  const found = new Map();
+  for (const code of codes) {
+    let fetched = 0;
+    for (let current = 1; ; current++) {
+      const res = await requestOrders(token, Object.assign({ current: current, statusList: [code] }, extra));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const json = await res.json();
+      if (json.succ === false) throw new Error(json.msg || 'Ditolak server');
+      const records = (json.data && json.data.records) || [];
+      records.forEach(function (r) {
+        r._status = code;
+        found.set(getTicketId(r), r);
+      });
+      fetched += records.length;
+      if (records.length < PAGE_SIZE || fetched >= json.data.total) break;
+    }
+  }
+  return found;
+}
+
+function dayRange(from, to) {
+  const start = from + ' 00:00:00';
+  const end = to + ' 23:59:59';
+  return { searchTime: [start, end], registrationStartTime: start, registrationEndTime: end };
+}
+
+// Memperbarui daftar semua status dan status terbaru tiket Done
 async function refreshDoneStatuses() {
   const token = (localStorage.getItem(TOKEN_KEY) || '').trim();
-  if (!token || isRefreshingDone) return;
+  if (!token || isRefreshingDone || (!statusChoice && !Object.keys(doneMap).length)) return;
   isRefreshingDone = true;
-  const today = getTodayWIB();
-  const from = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10) + ' 00:00:00';
-  const to = today + ' 23:59:59';
-  let missing = Object.keys(doneMap).filter(function (id) { return !lastRecords.has(id); });
+  const choice = statusChoice;
   try {
+    const today = getTodayWIB();
+    // Satu status saja sudah cukup kalau tidak ada tiket Done yang perlu dicek
+    const codes = choice && choice !== '*' && !Object.keys(doneMap).length ? [Number(choice)] : STATUS_CODES;
+    allRecords = await fetchStatuses(token, codes, dayRange(today, today));
+    allRecords.forEach(function (r, id) { if (trashMap[id]) trashMap[id].record = r; });
+    allRecords.forEach(function (r, id) { if (doneMap[id]) updateDone(id, r); });
+
+    // Tiket Done dari hari sebelumnya dicari lewat nomornya (30 hari terakhir)
+    const from = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    let missing = Object.keys(doneMap).filter(function (id) { return !allRecords.has(id); });
     for (const key of ['workOrderNo', 'waybillNo']) {
+      const found = new Set();
       for (let i = 0; i < missing.length; i += 50) {
         const numbers = missing.slice(i, i + 50)
           .map(function (id) { return doneMap[id] && strVal(doneMap[id].record, key); })
           .filter(function (n) { return n && n !== '-'; });
         if (!numbers.length) continue;
-        const res = await requestOrders(token, {
-          current: 1, statusList: [], orderNoList: numbers,
-          searchTime: [from, to], registrationStartTime: from, registrationEndTime: to
-        });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const json = await res.json();
-        if (json.succ === false) throw new Error(json.msg || 'Ditolak server');
-        ((json.data && json.data.records) || []).forEach(function (r) {
-          const id = getTicketId(r);
-          if (doneMap[id]) updateDone(id, r);
+        const result = await fetchStatuses(token, STATUS_CODES, Object.assign({ orderNoList: numbers }, dayRange(from, today)));
+        result.forEach(function (r, id) {
+          if (doneMap[id]) { updateDone(id, r); found.add(id); }
         });
       }
-      missing = missing.filter(function (id) { return doneMap[id] && !doneMap[id].checkedAt; });
+      missing = missing.filter(function (id) { return !found.has(id); });
     }
     saveState();
   } catch (e) {
-    errBox.textContent = 'Gagal memperbarui status Done: ' + e.message;
+    errBox.textContent = 'Gagal memuat semua status: ' + e.message;
     errBox.style.display = 'block';
   } finally {
     isRefreshingDone = false;
+    // Pilihan diganti saat masih memuat: ambil ulang
+    if (choice !== statusChoice) refreshDoneStatuses();
     renderSections();
   }
 }
@@ -741,6 +761,7 @@ async function loadPendingData() {
 
       totalFetched += records.length;
       for (const r of records) {
+        r._status = 2;
         records_.set(getTicketId(r), r);
       }
 
@@ -898,6 +919,7 @@ btnLogout.addEventListener('click', function () {
   stopAutoTimer();
   localStorage.removeItem(TOKEN_KEY);
   lastRecords = new Map();
+  allRecords = new Map();
   lastLoadTime = '';
   stopAlertSound();
   freshContainer.innerHTML = '<div class="empty">Menunggu verifikasi AuthToken...</div>';
