@@ -26,6 +26,19 @@ body {
   z-index: 20;
 }
 
+@media (max-width: 520px) {
+  .head {
+    flex-wrap: wrap;
+  }
+  .meta {
+    width: 100%;
+  }
+  .bar {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 .meta {
   font-size: 0.76rem;
   color: #475569;
@@ -234,6 +247,38 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   padding: 8px 10px;
 }
 
+.source-box {
+  display: block;
+  width: 100%;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.source-box .kv-label {
+  color: #1d4ed8;
+}
+
+.source-val {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.source-note {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #b91c1c;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
 .kv-label {
   font-size: 0.66rem;
   color: #64748b;
@@ -342,7 +387,6 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   margin-top: 14px;
 }
 
-
 .modal-head {
   display: flex;
   justify-content: space-between;
@@ -426,7 +470,6 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .modal-foot.between {
   justify-content: space-between;
 }
-
 
 .sec-block {
   margin-bottom: 14px;
@@ -530,29 +573,39 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   margin: 0;
 }
 
-
 .btn-stop-alarm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: #dc2626;
   color: #fff;
-  font-size: 0.72rem;
-  font-weight: 800;
+  border: 1px solid #b91c1c;
+  font-size: 0.75rem;
+  font-weight: 600;
   padding: 0 10px;
   height: 30px;
   border-radius: 8px;
-  letter-spacing: 0.03em;
-  animation: alarmPulse 0.45s infinite alternate;
   white-space: nowrap;
+  transition: background-color 0.15s ease;
+  animation: alarmRing 1.6s ease-out infinite;
 }
 
-@keyframes alarmPulse {
-  from {
-    background: #dc2626;
-    transform: scale(1);
-    box-shadow: 0 0 0 rgba(220, 38, 38, 0.4);
+.btn-stop-alarm:hover {
+  background: #b91c1c;
+}
+
+.btn-stop-alarm svg {
+  flex-shrink: 0;
+}
+
+@keyframes alarmRing {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45);
   }
-  to {
-    background: #991b1b;
-    transform: scale(1.04);
-    box-shadow: 0 0 12px rgba(220, 38, 38, 0.9);
+  70% {
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
   }
 }

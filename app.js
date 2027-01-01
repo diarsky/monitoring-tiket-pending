@@ -60,6 +60,7 @@ function saveState() {
 const metaText = document.getElementById('metaText');
 const btnMode = document.getElementById('btnMode');
 const intervalInput = document.getElementById('intervalInput');
+const btnStopAlarm = document.getElementById('btnStopAlarm');
 const btnRefresh = document.getElementById('btnRefresh');
 const btnSettings = document.getElementById('btnSettings');
 const btnLogout = document.getElementById('btnLogout');
@@ -237,6 +238,13 @@ function buildCardHTML(entry, idx, isStale) {
       '<div>' +
         '<div class="kv-label">Sisa Waktu Respons</div>' +
         '<div class="kv-val">' + esc(strVal(r, 'surplusProcessTime')) + '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="source-box">' +
+      '<div class="kv-label">Sumber Tiket (Source)</div>' +
+      '<div class="kv-val source-val">' +
+        '<span>' + esc(strVal(r, 'sourceName')) + '</span>' +
+        '<span class="source-note">(JANGAN DI KERJAKAN DP)</span>' +
       '</div>' +
     '</div>' +
     '<div class="dp-grid">' +
