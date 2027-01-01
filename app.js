@@ -14,6 +14,10 @@ const DEFAULT_REQUIRED_DPS = [
   'TCCLP241', 'ADIPALA', 'CILACAP', 'CLP03A', 'KROYA', 'MERTASINGA', 'NUSAWUNGU'
 ];
 
+const DEFAULT_EXCLUDED_SOURCES = [
+  'sistem kerja outgoing'
+];
+
 const ALL_DP_COLUMNS = [
   { key: 'acceptNetworkName', label: 'DP Penerima' },
   { key: 'dutyNetworkName', label: 'DP Penanggungjawab 1' },
@@ -44,7 +48,9 @@ function loadSettings() {
       ? parsed.activeColumns
       : ALL_DP_COLUMNS.map(c => c.key),
     sourceFilterMode: parsed.sourceFilterMode === 'include' ? 'include' : 'exclude',
-    sourceList: Array.isArray(parsed.sourceList) ? parsed.sourceList : [],
+    sourceList: Array.isArray(parsed.sourceList)
+      ? parsed.sourceList
+      : DEFAULT_EXCLUDED_SOURCES.slice(),
     soundEnabled: parsed.soundEnabled !== false
   };
 }
@@ -63,8 +69,7 @@ function saveState() {
 const metaText = document.getElementById('metaText');
 const btnMode = document.getElementById('btnMode');
 const intervalInput = document.getElementById('intervalInput');
-const btnFilterToggle = document.getElementById('btnFilterToggle');
-const filterToggleText = document.getElementById('filterToggleText');
+const filterSwitch = document.getElementById('filterSwitch');
 const btnStopAlarm = document.getElementById('btnStopAlarm');
 const btnRefresh = document.getElementById('btnRefresh');
 const btnSettings = document.getElementById('btnSettings');
@@ -88,7 +93,6 @@ const btnCloseSettings = document.getElementById('btnCloseSettings');
 const filterEnabledToggle = document.getElementById('filterEnabledToggle');
 const dpListInput = document.getElementById('dpListInput');
 const dpColsList = document.getElementById('dpColsList');
-const sourceFilterMode = document.getElementById('sourceFilterMode');
 const sourceListInput = document.getElementById('sourceListInput');
 const soundToggle = document.getElementById('soundToggle');
 const btnTestSound = document.getElementById('btnTestSound');
@@ -232,16 +236,22 @@ function matchesFilter(row) {
 }
 
 function updateFilterUI() {
-  if (!btnFilterToggle || !filterToggleText) return;
-  if (settings.filterEnabled) {
-    btnFilterToggle.classList.add('on');
-    btnFilterToggle.classList.remove('off');
-    filterToggleText.textContent = 'Filter ON';
-  } else {
-    btnFilterToggle.classList.remove('on');
-    btnFilterToggle.classList.add('off');
-    filterToggleText.textContent = 'Filter OFF';
+  if (filterSwitch) {
+    filterSwitch.checked = settings.filterEnabled;
   }
+}
+
+function getSelectedSourceMode() {
+  const checked = document.querySelector('input[name="sourceFilterMode"]:checked');
+  return checked && checked.value === 'include' ? 'include' : 'exclude';
+}
+
+function setSelectedSourceMode(mode) {
+  const target = mode === 'include' ? 'include' : 'exclude';
+  const radios = document.querySelectorAll('input[name="sourceFilterMode"]');
+  radios.forEach(function (r) {
+    r.checked = (r.value === target);
+  });
 }
 
 function renderDPItem(label, val) {
@@ -363,7 +373,7 @@ function openSettingsModal() {
       '<span>' + esc(c.label) + '</span>' +
     '</label>';
   }).join('');
-  sourceFilterMode.value = settings.sourceFilterMode;
+  setSelectedSourceMode(settings.sourceFilterMode);
   sourceListInput.value = settings.sourceList.join(', ');
   soundToggle.checked = settings.soundEnabled;
   settingsModal.classList.add('show');
@@ -571,8 +581,8 @@ async function loadPendingData() {
   }
 }
 
-btnFilterToggle.addEventListener('click', function () {
-  settings.filterEnabled = !settings.filterEnabled;
+filterSwitch.addEventListener('change', function () {
+  settings.filterEnabled = filterSwitch.checked;
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   updateFilterUI();
   if (localStorage.getItem(TOKEN_KEY)) {
@@ -596,7 +606,7 @@ btnResetSettings.addEventListener('click', function () {
     requiredDPs: DEFAULT_REQUIRED_DPS.slice(),
     activeColumns: ALL_DP_COLUMNS.map(c => c.key),
     sourceFilterMode: 'exclude',
-    sourceList: [],
+    sourceList: DEFAULT_EXCLUDED_SOURCES.slice(),
     soundEnabled: true
   };
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -619,7 +629,7 @@ btnSaveSettings.addEventListener('click', function () {
     filterEnabled: filterEnabledToggle.checked,
     requiredDPs: dps.length ? dps : DEFAULT_REQUIRED_DPS.slice(),
     activeColumns: cols.length ? cols : ALL_DP_COLUMNS.map(c => c.key),
-    sourceFilterMode: sourceFilterMode.value === 'include' ? 'include' : 'exclude',
+    sourceFilterMode: getSelectedSourceMode(),
     sourceList: sources,
     soundEnabled: soundToggle.checked
   };
