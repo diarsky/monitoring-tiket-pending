@@ -792,3 +792,19 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 
 .tabs { flex-wrap: wrap; }
 .status-filter { margin-left: auto; min-width: 150px; padding: 6px 10px; border: 1px solid #d8dce3; border-radius: 6px; background: #fff; color: #172033; font-size: 0.8rem; }
+
+.tab { display: inline-flex; align-items: center; gap: 6px; }
+.tab[data-tab="aktif"] svg { color: #d97706; }
+.tab[data-tab="done"] svg { color: #16a34a; }
+.tab[data-tab="sampah"] svg { color: #dc2626; }
+.tab.on[data-tab="aktif"] { background: #fffbeb; border-color: #d97706; color: #92400e; }
+.tab.on[data-tab="done"] { background: #f0fdf4; border-color: #16a34a; color: #166534; }
+.tab.on[data-tab="sampah"] { background: #fef2f2; border-color: #dc2626; color: #991b1b; }
+.badge.st-1, .btn-status.st-1 { background: #f3e8ff; color: #6b21a8; }
+.badge.st-2, .btn-status.st-2 { background: #ffedd5; color: #9a3412; }
+.badge.st-3, .btn-status.st-3 { background: #dbeafe; color: #1e40af; }
+.badge.st-4, .btn-status.st-4 { background: #ccfbf1; color: #115e59; }
+.badge.st-5, .btn-status.st-5 { background: #dcfce7; color: #166534; }
+option.st-1 { color: #6b21a8; } option.st-2 { color: #9a3412; } option.st-3 { color: #1e40af; }
+option.st-4 { color: #115e59; } option.st-5 { color: #166534; }
+.btn-undo, .btn-undo:hover { padding: 5px 10px; font-size: 0.74rem; background: #fff; color: #92400e; border: 1px solid #f3c66b; }

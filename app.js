@@ -76,6 +76,8 @@ let statusChoice = '';
 // Tiket hari ini dari semua status (satu request per kode status)
 let allRecords = new Map();
 let activeTab = 'aktif';
+// Done dan Sampah punya pilihan sendiri, default semua status
+const viewChoice = { done: '*', sampah: '*' };
 let confirmDeleteId = '';
 let isRefreshingDone = false;
 
@@ -329,9 +331,10 @@ function kv(label, val) {
 function cardActions(entry, id, isDone) {
   const status = strVal(entry.record, 'statusName');
   const main = isDone
-    ? '<button type="button" class="btn-status" data-status title="Klik untuk periksa ulang">Status terbaru: ' + esc(status) + ' &#8635;</button>'
+    ? '<button type="button" class="btn-status st-' + (entry.record._status || 0) + '" data-status title="Klik untuk periksa ulang">Status terbaru: ' + esc(status) + ' &#8635;</button>'
     : '<button type="button" class="btn-done" data-done-id="' + esc(id) + '">Tandai selesai</button>';
-  return '<div class="card-actions">' + main +
+  const undo = isDone ? '<button type="button" class="btn-undo" data-undo-id="' + esc(id) + '">Kembalikan</button>' : '';
+  return '<div class="card-actions">' + main + undo +
     '<button type="button" class="btn-delete" data-delete-id="' + esc(id) + '">' +
     (confirmDeleteId === id ? 'Klik lagi untuk hapus' : 'Hapus') + '</button></div>';
 }
@@ -349,7 +352,7 @@ function buildCardHTML(entry, isStale, isDone) {
         '<div class="card-sub">AWB ' + esc(strVal(r, 'waybillNo')) + '</div>' +
       '</div>' +
       '<div class="badges">' +
-        '<span class="badge">' + esc(strVal(r, 'statusName')) + '</span>' +
+        '<span class="badge st-' + (r._status || 0) + '">' + esc(strVal(r, 'statusName')) + '</span>' +
         (urgency !== '-' ? '<span class="badge badge-urg">' + esc(urgency) + '</span>' : '') +
       '</div>' +
     '</div>' +
@@ -385,12 +388,13 @@ function renderList(container, entries, isStale, isDone) {
   container.innerHTML = html;
 }
 
-function matchesStatus(entry) {
-  return !statusChoice || statusChoice === '*' || String(entry.record._status) === statusChoice;
+function matchesStatus(entry, choice) {
+  return choice === '*' || String(entry.record._status || 2) === (choice || '2');
 }
 
 document.getElementById('statusFilter').addEventListener('change', function (e) {
-  statusChoice = e.target.value;
+  if (activeTab === 'aktif') statusChoice = e.target.value;
+  else viewChoice[activeTab] = e.target.value;
   renderLimit = PAGE_RENDER;
   if (statusChoice) refreshDoneStatuses();
   renderSections();
@@ -406,8 +410,8 @@ function renderSections() {
     if (!doneIds.has(id) && !deletedIds.has(id) && !lastRecords.has(id) && !(statusChoice && allRecords.has(id)) && isVisible(trackedMap[id].record)) stale.push(trackedMap[id]);
   });
 
-  const freshShown = fresh.filter(matchesStatus);
-  const staleShown = stale.filter(matchesStatus);
+  const freshShown = fresh.filter(function (e) { return matchesStatus(e, statusChoice); });
+  const staleShown = stale.filter(function (e) { return matchesStatus(e, statusChoice); });
   freshCount.textContent = freshShown.length;
   renderList(freshContainer, freshShown, false);
   if (!freshShown.length) {
@@ -423,22 +427,23 @@ function renderSections() {
   staleSection.style.display = staleShown.length ? 'block' : 'none';
   renderList(staleContainer, staleShown, true);
 
-  const done = Object.keys(doneMap).reverse().map(function (id) { return doneMap[id]; }).filter(matchesStatus);
-  const trash = Object.keys(trashMap).reverse().map(function (id) { return trashMap[id]; }).filter(matchesStatus);
+  const done = Object.keys(doneMap).reverse().map(function (id) { return doneMap[id]; }).filter(function (e) { return matchesStatus(e, viewChoice.done); });
+  const trash = Object.keys(trashMap).reverse().map(function (id) { return trashMap[id]; }).filter(function (e) { return matchesStatus(e, viewChoice.sampah); });
+  document.getElementById('statusFilter').value = activeTab === 'aktif' ? statusChoice : viewChoice[activeTab];
   document.getElementById('tabTrashCount').textContent = trash.length;
   renderList(document.getElementById('trashContainer'), trash, false, false);
-  if (!trash.length) document.getElementById('trashContainer').innerHTML = '<div class="empty">' + (statusChoice ? 'Tidak ada tiket dengan status ini.' : 'Tempat sampah kosong.') + '</div>';
+  if (!trash.length) document.getElementById('trashContainer').innerHTML = '<div class="empty">' + (viewChoice.sampah !== '*' ? 'Tidak ada tiket dengan status ini.' : 'Tempat sampah kosong.') + '</div>';
   document.getElementById('viewTrash').hidden = activeTab !== 'sampah';
   document.getElementById('tabActiveCount').textContent = freshShown.length + staleShown.length;
   document.getElementById('tabDoneCount').textContent = done.length;
   renderList(document.getElementById('doneContainer'), done, false, true);
-  if (!done.length) document.getElementById('doneContainer').innerHTML = '<div class="empty">' + (statusChoice ? 'Tidak ada tiket dengan status ini.' : 'Belum ada tiket yang ditandai selesai.') + '</div>';
+  if (!done.length) document.getElementById('doneContainer').innerHTML = '<div class="empty">' + (viewChoice.done !== '*' ? 'Tidak ada tiket dengan status ini.' : 'Belum ada tiket yang ditandai selesai.') + '</div>';
   document.getElementById('viewActive').hidden = activeTab !== 'aktif';
   document.getElementById('viewDone').hidden = activeTab !== 'done';
 
   if (lastLoadTime) {
     metaText.textContent = 'Ditarik ' + lastRecords.size + ', tampil ' + freshShown.length +
-      (settings.filterEnabled ? '' : ' (filter mati)') + ', pukul ' + lastLoadTime + ' (versi 6)';
+      (settings.filterEnabled ? '' : ' (filter mati)') + ', pukul ' + lastLoadTime + ' (versi 7)';
   }
 }
 
@@ -468,6 +473,18 @@ document.addEventListener('click', function (e) {
     } else if (!doneIds.has(backId) && item.record.statusName) {
       trackedMap[backId] = { record: item.record, lastSeen: lastLoadTime || item.deletedAt };
     }
+    saveState();
+    renderSections();
+    return;
+  }
+  const undo = e.target.closest('[data-undo-id]');
+  if (undo) {
+    const undoId = undo.getAttribute('data-undo-id');
+    const item = doneMap[undoId];
+    if (!item) return;
+    doneIds.delete(undoId);
+    delete doneMap[undoId];
+    trackedMap[undoId] = { record: item.record, lastSeen: item.lastSeen || item.checkedAt || '-' };
     saveState();
     renderSections();
     return;
