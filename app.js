@@ -73,7 +73,7 @@ deletedIds.forEach(function (id) {
 // '' = pending saja (default), '*' = semua status, '1'..'5' = kode status sistem
 const STATUS_CODES = [1, 2, 3, 4, 5];
 let statusChoice = '';
-// Tiket hari ini dari semua status (request tanpa statusList)
+// Tiket hari ini dari semua status (satu request per kode status)
 let allRecords = new Map();
 let activeTab = 'aktif';
 let confirmDeleteId = '';
@@ -438,7 +438,7 @@ function renderSections() {
 
   if (lastLoadTime) {
     metaText.textContent = 'Ditarik ' + lastRecords.size + ', tampil ' + freshShown.length +
-      (settings.filterEnabled ? '' : ' (filter mati)') + ', pukul ' + lastLoadTime;
+      (settings.filterEnabled ? '' : ' (filter mati)') + ', pukul ' + lastLoadTime + ' (versi 6)';
   }
 }
 

@@ -15,6 +15,8 @@ func main() {
 
 	// Hanya sajikan file antarmuka, bukan seluruh isi folder
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Browser selalu mengambil file terbaru
+		w.Header().Set("Cache-Control", "no-store")
 		switch r.URL.Path {
 		case "/":
 			http.ServeFile(w, r, "index.html")
