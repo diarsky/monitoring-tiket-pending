@@ -61,10 +61,27 @@ let trackedMap = loadJSON(TRACKED_KEY, {});
 // Daftar ticketId yang sudah di-marking Done oleh pengguna
 let doneIds = new Set(loadJSON(DONE_KEY, []));
 
+// Data tiket Done (status diperbarui terus) dan tiket yang dihapus permanen
+let doneMap = loadJSON('jnt_pending_done_map', {});
+let deletedIds = new Set(loadJSON('jnt_pending_deleted_ids', []));
+// Isi tab Sampah: { [ticketId]: { record, deletedAt, doneEntry } }
+let trashMap = loadJSON('jnt_pending_trash_map', {});
+// Tiket yang dihapus sebelum ada tab Sampah hanya tersisa nomornya
+deletedIds.forEach(function (id) {
+  if (!trashMap[id]) trashMap[id] = { record: { workOrderNo: id }, deletedAt: '-' };
+});
+let statusChoice = '';
+let activeTab = 'aktif';
+let confirmDeleteId = '';
+let isRefreshingDone = false;
+
 function saveState() {
   // Penyimpanan penuh tidak boleh menghentikan tampilan data
   try {
     localStorage.setItem(DONE_KEY, JSON.stringify(Array.from(doneIds)));
+    localStorage.setItem('jnt_pending_deleted_ids', JSON.stringify(Array.from(deletedIds)));
+    localStorage.setItem('jnt_pending_trash_map', JSON.stringify(trashMap));
+    localStorage.setItem('jnt_pending_done_map', JSON.stringify(doneMap));
     localStorage.setItem(TRACKED_KEY, JSON.stringify(trackedMap));
   } catch (e) {
     console.warn('Gagal menyimpan riwayat tiket:', e);
@@ -107,35 +124,43 @@ let audioCtx = null;
 let alarmLoopTimer = null;
 let isAlarmRinging = false;
 
+function getAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+// Browser baru mengizinkan suara setelah halaman diklik atau ditekan tombol
+['pointerdown', 'keydown'].forEach(function (ev) {
+  document.addEventListener(ev, function () { try { getAudio(); } catch (e) {} });
+});
+
+let alarmNodes = [];
+
+// Klakson darurat: enam hentakan dua nada sumbang yang menyapu cepat
 function playSingleSirenBurst() {
   try {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = getAudio();
+    const out = ctx.createDynamicsCompressor();
+    out.connect(ctx.destination);
+    for (let i = 0; i < 6; i++) {
+      const start = ctx.currentTime + i * 0.16;
+      [i % 2 ? 2100 : 2960, i % 2 ? 2230 : 3140].forEach(function (f) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(f, start);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.55, start + 0.13);
+        gain.gain.setValueAtTime(0.9, start);
+        gain.gain.setValueAtTime(0, start + 0.13);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.14);
+        alarmNodes.push(osc);
+        osc.onended = function () { alarmNodes = alarmNodes.filter(function (n) { return n !== osc; }); };
+      });
     }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
-    const now = audioCtx.currentTime;
-    // Sirine 2-nada cepat & kencang (ala alarm darurat)
-    const freqs = [1450, 880, 1450, 880];
-    freqs.forEach(function (f, i) {
-      const start = now + i * 0.16;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(f, start);
-      osc.frequency.linearRampToValueAtTime(i % 2 === 0 ? 1700 : 620, start + 0.15);
-
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.85, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.155);
-
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(start);
-      osc.stop(start + 0.16);
-    });
   } catch (e) {}
 }
 
@@ -146,10 +171,14 @@ function playAlertSound(force) {
   isAlarmRinging = true;
   if (btnStopAlarm) btnStopAlarm.style.display = 'inline-flex';
   playSingleSirenBurst();
-  alarmLoopTimer = setInterval(playSingleSirenBurst, 750);
+  alarmLoopTimer = setInterval(playSingleSirenBurst, 960);
+  btnTestSound.textContent = 'Matikan alarm';
 }
 
 function stopAlertSound() {
+  alarmNodes.forEach(function (n) { try { n.stop(); } catch (e) {} });
+  alarmNodes = [];
+  btnTestSound.textContent = 'Tes Suara';
   isAlarmRinging = false;
   if (alarmLoopTimer) {
     clearInterval(alarmLoopTimer);
@@ -245,7 +274,9 @@ function isVisible(row) {
 // Riwayat "Belum Done" hanya menyimpan tiket yang cocok aturan filter
 function trackMatches() {
   lastRecords.forEach(function (r, id) {
-    if (!doneIds.has(id) && matchesRules(r)) {
+    if (trashMap[id]) trashMap[id].record = r;
+    if (doneIds.has(id) && !deletedIds.has(id)) updateDone(id, r);
+    if (!doneIds.has(id) && !deletedIds.has(id) && matchesRules(r)) {
       trackedMap[id] = { record: r, lastSeen: lastLoadTime };
     } else {
       delete trackedMap[id];
@@ -273,6 +304,11 @@ function setSelectedSourceMode(mode) {
   });
 }
 
+function updateDone(id, record) {
+  const old = doneMap[id];
+  doneMap[id] = { record: record, doneAt: old ? old.doneAt : '-', checkedAt: getNowTime(), lastSeen: getNowTime() };
+}
+
 function renderDPItem(label, val) {
   if (val === '-') return '';
   const hitClass = isTargetDP(val) ? ' hit' : '';
@@ -286,7 +322,17 @@ function kv(label, val) {
   return '<div><div class="kv-label">' + label + '</div><div class="kv-val">' + esc(val) + '</div></div>';
 }
 
-function buildCardHTML(entry, isStale) {
+function cardActions(entry, id, isDone) {
+  const status = strVal(entry.record, 'statusName');
+  const main = isDone
+    ? '<button type="button" class="btn-status" data-status title="Klik untuk periksa ulang">Status terbaru: ' + esc(status) + ' &#8635;</button>'
+    : '<button type="button" class="btn-done" data-done-id="' + esc(id) + '">Tandai selesai</button>';
+  return '<div class="card-actions">' + main +
+    '<button type="button" class="btn-delete" data-delete-id="' + esc(id) + '">' +
+    (confirmDeleteId === id ? 'Klik lagi untuk hapus' : 'Hapus') + '</button></div>';
+}
+
+function buildCardHTML(entry, isStale, isDone) {
   const r = entry.record;
   const urgency = strVal(r, 'emergencyLevelName');
   const sourceName = strVal(r, 'sourceName');
@@ -316,45 +362,92 @@ function buildCardHTML(entry, isStale) {
       ALL_DP_COLUMNS.map(function (c) { return renderDPItem(c.label, strVal(r, c.key)); }).join('') +
     '</div>' +
     '<div class="card-foot">' +
-      '<span class="seen-time">Terlihat ' + esc(entry.lastSeen) + '</span>' +
-      '<button type="button" class="btn-done" data-done-id="' + esc(getTicketId(r)) + '">Tandai selesai</button>' +
+      (entry.deletedAt
+        ? '<span class="seen-time">Dihapus ' + esc(entry.deletedAt) + '</span>' +
+          '<button type="button" class="btn-status" data-restore-id="' + esc(getTicketId(r)) + '">Pulihkan</button>'
+        : '<span class="seen-time">' + (isDone
+        ? 'Selesai ' + esc(entry.doneAt) + '<br>Status dicek ' + esc(entry.checkedAt || 'belum')
+        : 'Terlihat ' + esc(entry.lastSeen)) + '</span>' +
+      cardActions(entry, getTicketId(r), isDone)) +
     '</div>' +
   '</article>';
 }
 
-function renderList(container, entries, isStale) {
-  let html = entries.slice(0, renderLimit).map(function (e) { return buildCardHTML(e, isStale); }).join('');
+function renderList(container, entries, isStale, isDone) {
+  let html = entries.slice(0, renderLimit).map(function (e) { return buildCardHTML(e, isStale, isDone); }).join('');
   if (entries.length > renderLimit) {
     html += '<button type="button" class="btn-more" data-more>Tampilkan lebih banyak (' + (entries.length - renderLimit) + ' lagi)</button>';
   }
   container.innerHTML = html;
 }
 
+function matchesStatus(entry) {
+  return !statusChoice || strVal(entry.record, 'statusName') === statusChoice;
+}
+
+function updateStatusOptions() {
+  const names = new Set(statusChoice ? [statusChoice] : []);
+  const add = function (r) { names.add(strVal(r, 'statusName')); };
+  lastRecords.forEach(add);
+  [trackedMap, doneMap, trashMap].forEach(function (map) {
+    Object.keys(map).forEach(function (id) { add(map[id].record); });
+  });
+  const html = '<option value="">Semua status</option>' + Array.from(names).sort().map(function (n) {
+    return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+  }).join('');
+  const select = document.getElementById('statusFilter');
+  if (select.innerHTML !== html) select.innerHTML = html;
+  select.value = statusChoice;
+}
+
+document.getElementById('statusFilter').addEventListener('change', function (e) {
+  statusChoice = e.target.value;
+  renderLimit = PAGE_RENDER;
+  renderSections();
+});
+
 function renderSections() {
+  updateStatusOptions();
   const fresh = [];
   const stale = [];
   lastRecords.forEach(function (r, id) {
-    if (!doneIds.has(id) && isVisible(r)) fresh.push({ record: r, lastSeen: lastLoadTime });
+    if (!doneIds.has(id) && !deletedIds.has(id) && isVisible(r)) fresh.push({ record: r, lastSeen: lastLoadTime });
   });
   Object.keys(trackedMap).forEach(function (id) {
-    if (!doneIds.has(id) && !lastRecords.has(id) && isVisible(trackedMap[id].record)) stale.push(trackedMap[id]);
+    if (!doneIds.has(id) && !deletedIds.has(id) && !lastRecords.has(id) && isVisible(trackedMap[id].record)) stale.push(trackedMap[id]);
   });
 
-  freshCount.textContent = fresh.length;
-  renderList(freshContainer, fresh, false);
-  if (!fresh.length) {
-    const msg = !lastLoadTime ? 'Data belum dimuat.'
+  const freshShown = fresh.filter(matchesStatus);
+  const staleShown = stale.filter(matchesStatus);
+  freshCount.textContent = freshShown.length;
+  renderList(freshContainer, freshShown, false);
+  if (!freshShown.length) {
+    const msg = statusChoice && fresh.length ? 'Tidak ada tiket dengan status ini.'
+      : !lastLoadTime ? 'Data belum dimuat.'
       : settings.filterEnabled && lastRecords.size ? 'Tidak ada tiket yang cocok. Matikan Filter untuk melihat semua.'
       : 'Tidak ada tiket pending hari ini.';
     freshContainer.innerHTML = '<div class="empty">' + msg + '</div>';
   }
 
-  staleCount.textContent = stale.length;
-  staleSection.style.display = stale.length ? 'block' : 'none';
-  renderList(staleContainer, stale, true);
+  staleCount.textContent = staleShown.length;
+  staleSection.style.display = staleShown.length ? 'block' : 'none';
+  renderList(staleContainer, staleShown, true);
+
+  const done = Object.keys(doneMap).reverse().map(function (id) { return doneMap[id]; }).filter(matchesStatus);
+  const trash = Object.keys(trashMap).reverse().map(function (id) { return trashMap[id]; }).filter(matchesStatus);
+  document.getElementById('tabTrashCount').textContent = trash.length;
+  renderList(document.getElementById('trashContainer'), trash, false, false);
+  if (!trash.length) document.getElementById('trashContainer').innerHTML = '<div class="empty">' + (statusChoice ? 'Tidak ada tiket dengan status ini.' : 'Tempat sampah kosong.') + '</div>';
+  document.getElementById('viewTrash').hidden = activeTab !== 'sampah';
+  document.getElementById('tabActiveCount').textContent = freshShown.length + staleShown.length;
+  document.getElementById('tabDoneCount').textContent = done.length;
+  renderList(document.getElementById('doneContainer'), done, false, true);
+  if (!done.length) document.getElementById('doneContainer').innerHTML = '<div class="empty">' + (statusChoice ? 'Tidak ada tiket dengan status ini.' : 'Belum ada tiket yang ditandai selesai.') + '</div>';
+  document.getElementById('viewActive').hidden = activeTab !== 'aktif';
+  document.getElementById('viewDone').hidden = activeTab !== 'done';
 
   if (lastLoadTime) {
-    metaText.textContent = 'Ditarik ' + lastRecords.size + ', tampil ' + fresh.length +
+    metaText.textContent = 'Ditarik ' + lastRecords.size + ', tampil ' + freshShown.length +
       (settings.filterEnabled ? '' : ' (filter mati)') + ', pukul ' + lastLoadTime;
   }
 }
@@ -365,11 +458,62 @@ document.addEventListener('click', function (e) {
     renderSections();
     return;
   }
+  const tab = e.target.closest('[data-tab]');
+  if (tab) {
+    activeTab = tab.getAttribute('data-tab');
+    renderLimit = PAGE_RENDER;
+    document.querySelectorAll('[data-tab]').forEach(function (b) { b.classList.toggle('on', b === tab); });
+    renderSections();
+    return;
+  }
+  const restore = e.target.closest('[data-restore-id]');
+  if (restore) {
+    const backId = restore.getAttribute('data-restore-id');
+    const item = trashMap[backId];
+    if (!item) return;
+    deletedIds.delete(backId);
+    delete trashMap[backId];
+    if (item.doneEntry) {
+      doneMap[backId] = item.doneEntry;
+    } else if (!doneIds.has(backId) && item.record.statusName) {
+      trackedMap[backId] = { record: item.record, lastSeen: lastLoadTime || item.deletedAt };
+    }
+    saveState();
+    renderSections();
+    return;
+  }
+  if (e.target.closest('[data-status]')) {
+    refreshDoneStatuses();
+    return;
+  }
+  const del = e.target.closest('[data-delete-id]');
+  if (del) {
+    const delId = del.getAttribute('data-delete-id');
+    if (confirmDeleteId !== delId) {
+      confirmDeleteId = delId;
+      setTimeout(function () {
+        if (confirmDeleteId === delId) { confirmDeleteId = ''; renderSections(); }
+      }, 4000);
+    } else {
+      confirmDeleteId = '';
+      const entry = doneMap[delId] || trackedMap[delId];
+      const record = lastRecords.get(delId) || (entry && entry.record) || { workOrderNo: delId };
+      trashMap[delId] = { record: record, deletedAt: getTodayWIB() + ' ' + getNowTime(), doneEntry: doneMap[delId] || null };
+      deletedIds.add(delId);
+      delete trackedMap[delId];
+      delete doneMap[delId];
+      saveState();
+    }
+    renderSections();
+    return;
+  }
   const btn = e.target.closest('[data-done-id]');
   if (!btn) return;
   const id = btn.getAttribute('data-done-id');
-  if (!id) return;
+  const record = lastRecords.get(id) || (trackedMap[id] && trackedMap[id].record);
+  if (!record) return;
   doneIds.add(id);
+  doneMap[id] = { record: record, doneAt: getTodayWIB() + ' ' + getNowTime(), checkedAt: lastRecords.has(id) ? lastLoadTime : '', lastSeen: lastLoadTime };
   delete trackedMap[id];
   saveState();
   renderSections();
@@ -478,6 +622,78 @@ async function verifyToken(token) {
   return { valid: false, message: json.msg || 'Token tidak berlaku / expired' };
 }
 
+function requestOrders(token, extra) {
+  return fetch(WORK_ORDER_URL, {
+        method: 'POST',
+        headers: {
+          'accept': 'application/json, text/plain, */*',
+          'content-type': 'application/json;charset=UTF-8',
+          'lang': 'ID',
+          'langtype': 'ID',
+          'routename': 'ordinaryOrder',
+          'routernamelist': '%E6%9C%8D%E5%8A%A1%E8%B4%A8%E9%87%8F%3E%E5%AE%A2%E6%9C%8D%3E%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86%3E%E6%99%AE%E9%80%9A%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86',
+          'timezone': 'GMT+0700',
+          'authtoken': token
+        },
+        body: JSON.stringify(Object.assign({
+          size: PAGE_SIZE,
+          statusList: [2],
+          otherType: 0,
+          orderNoList: [],
+          timeType: 1,
+          pickCustomerCode: [],
+          orderSourceCodeList: [],
+          orderSourceIncludeFlag: 1,
+          oderType: 1,
+          numberType: 1,
+          type: '1',
+          appealStatus: [],
+          countryId: '1'
+        }, extra))
+      });
+}
+
+// Tiket Done bisa sudah pindah status, jadi dicari lagi berdasarkan nomornya.
+// Dicoba dengan nomor work order dulu, lalu nomor AWB untuk yang belum ketemu.
+async function refreshDoneStatuses() {
+  const token = (localStorage.getItem(TOKEN_KEY) || '').trim();
+  if (!token || isRefreshingDone) return;
+  isRefreshingDone = true;
+  const today = getTodayWIB();
+  const from = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10) + ' 00:00:00';
+  const to = today + ' 23:59:59';
+  let missing = Object.keys(doneMap).filter(function (id) { return !lastRecords.has(id); });
+  try {
+    for (const key of ['workOrderNo', 'waybillNo']) {
+      for (let i = 0; i < missing.length; i += 50) {
+        const numbers = missing.slice(i, i + 50)
+          .map(function (id) { return doneMap[id] && strVal(doneMap[id].record, key); })
+          .filter(function (n) { return n && n !== '-'; });
+        if (!numbers.length) continue;
+        const res = await requestOrders(token, {
+          current: 1, statusList: [], orderNoList: numbers,
+          searchTime: [from, to], registrationStartTime: from, registrationEndTime: to
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const json = await res.json();
+        if (json.succ === false) throw new Error(json.msg || 'Ditolak server');
+        ((json.data && json.data.records) || []).forEach(function (r) {
+          const id = getTicketId(r);
+          if (doneMap[id]) updateDone(id, r);
+        });
+      }
+      missing = missing.filter(function (id) { return doneMap[id] && !doneMap[id].checkedAt; });
+    }
+    saveState();
+  } catch (e) {
+    errBox.textContent = 'Gagal memperbarui status Done: ' + e.message;
+    errBox.style.display = 'block';
+  } finally {
+    isRefreshingDone = false;
+    renderSections();
+  }
+}
+
 async function loadPendingData() {
   if (isLoading) return;
   const token = (localStorage.getItem(TOKEN_KEY) || '').trim();
@@ -504,38 +720,7 @@ async function loadPendingData() {
 
   try {
     while (true) {
-      const res = await fetch(WORK_ORDER_URL, {
-        method: 'POST',
-        headers: {
-          'accept': 'application/json, text/plain, */*',
-          'content-type': 'application/json;charset=UTF-8',
-          'lang': 'ID',
-          'langtype': 'ID',
-          'routename': 'ordinaryOrder',
-          'routernamelist': '%E6%9C%8D%E5%8A%A1%E8%B4%A8%E9%87%8F%3E%E5%AE%A2%E6%9C%8D%3E%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86%3E%E6%99%AE%E9%80%9A%E5%B7%A5%E5%8D%95%E7%AE%A1%E7%90%86',
-          'timezone': 'GMT+0700',
-          'authtoken': token
-        },
-        body: JSON.stringify({
-          current: current,
-          size: PAGE_SIZE,
-          statusList: [2],
-          otherType: 0,
-          orderNoList: [],
-          timeType: 1,
-          searchTime: [startTime, endTime],
-          registrationStartTime: startTime,
-          registrationEndTime: endTime,
-          pickCustomerCode: [],
-          orderSourceCodeList: [],
-          orderSourceIncludeFlag: 1,
-          oderType: 1,
-          numberType: 1,
-          type: '1',
-          appealStatus: [],
-          countryId: '1'
-        })
-      });
+      const res = await requestOrders(token, { current: current, searchTime: [startTime, endTime], registrationStartTime: startTime, registrationEndTime: endTime });
 
       if (res.status === 401) {
         localStorage.removeItem(TOKEN_KEY);
@@ -569,9 +754,11 @@ async function loadPendingData() {
     trackMatches();
     renderSections();
 
+    refreshDoneStatuses();
+
     // Alarm hanya untuk tiket yang cocok aturan, walau filter tampilan mati
     const alarmNeeded = Array.from(lastRecords).some(function (p) {
-      return !doneIds.has(p[0]) && matchesRules(p[1]);
+      return !doneIds.has(p[0]) && !deletedIds.has(p[0]) && matchesRules(p[1]);
     });
     if (alarmNeeded) playAlertSound(false);
   } catch (err) {
@@ -602,7 +789,8 @@ settingsModal.addEventListener('click', function (e) {
   if (e.target === settingsModal) closeSettingsModal();
 });
 btnTestSound.addEventListener('click', function () {
-  playSingleSirenBurst();
+  if (isAlarmRinging) stopAlertSound();
+  else playAlertSound(true);
 });
 btnResetSettings.addEventListener('click', function () {
   dpListInput.value = DEFAULT_REQUIRED_DPS.join(', ');

@@ -776,3 +776,19 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .btn-more { grid-column: 1 / -1; }
 .hint { font-size: 0.76rem !important; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.tabs { display: flex; gap: 6px; max-width: 1440px; margin: 0 auto 10px; }
+.tab, .tab:hover { background: #fff; color: #172033; border: 1px solid #d8dce3; }
+.tab.on { background: #172033; color: #fff; }
+.tab.on .sec-count { color: #172033; }
+.card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.card-foot { gap: 8px; }
+.btn-delete, .btn-status { padding: 5px 10px; font-size: 0.74rem; background: #fff; }
+.btn-delete { color: #b42318; border: 1px solid #f0b4ae; }
+.btn-delete:hover { background: #fef3f2; }
+.btn-status { color: #173a8a; border: 1px solid #c7d6f5; }
+.btn-status:hover { background: #eef3fd; }
+.btn-stop-alarm { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 10000; height: 52px; max-height: none; padding: 0 28px; font-size: 1rem; border-radius: 999px; }
+
+.tabs { flex-wrap: wrap; }
+.status-filter { margin-left: auto; min-width: 150px; padding: 6px 10px; border: 1px solid #d8dce3; border-radius: 6px; background: #fff; color: #172033; font-size: 0.8rem; }
