@@ -15,6 +15,12 @@
         <input type="number" id="intervalInput" min="10" step="1" value="10" title="Interval detik (min. 10)">
         <span class="unit">d</span>
       </div>
+      <button id="btnFilterToggle" class="btn-filter on" type="button" title="Aktif / Nonaktifkan Filter">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+        </svg>
+        <span id="filterToggleText">Filter ON</span>
+      </button>
       <button id="btnStopAlarm" class="btn-stop-alarm" type="button" style="display:none;" title="Matikan Suara Alarm">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
@@ -91,6 +97,13 @@
         <button id="btnCloseSettings" class="btn-icon btn-light" type="button" aria-label="Tutup">✕</button>
       </div>
 
+      <div class="field sound-row">
+        <label class="switch-label">
+          <input type="checkbox" id="filterEnabledToggle" checked>
+          <span>Aktifkan Filter (DP &amp; sourceName)</span>
+        </label>
+      </div>
+
       <div class="field">
         <label for="dpListInput">Daftar DP Wajib (Filter OR — pisahkan koma / baris baru)</label>
         <textarea id="dpListInput" rows="3" placeholder="TCCLP241, ADIPALA, CILACAP..."></textarea>
@@ -99,6 +112,17 @@
       <div class="field">
         <label>Kolom DP yang Dicek</label>
         <div id="dpColsList" class="check-grid"></div>
+      </div>
+
+      <div class="field">
+        <div class="field-row">
+          <label for="sourceListInput">Filter sourceName (pisahkan koma / baris baru)</label>
+          <select id="sourceFilterMode" class="select-sm" title="Mode filter sourceName">
+            <option value="exclude">Kecualikan</option>
+            <option value="include">Hanya Tampilkan</option>
+          </select>
+        </div>
+        <textarea id="sourceListInput" class="no-upper" rows="2" placeholder="Kosong = semua source (contoh: sistem kerja outgoing)"></textarea>
       </div>
 
       <div class="field sound-row">

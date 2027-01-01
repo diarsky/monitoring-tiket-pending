@@ -26,7 +26,7 @@ body {
   z-index: 20;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 600px) {
   .head {
     flex-wrap: wrap;
   }
@@ -35,6 +35,7 @@ body {
   }
   .bar {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: flex-end;
   }
 }
@@ -100,6 +101,39 @@ body {
   color: #64748b;
   padding: 0 6px 0 2px;
   font-weight: 600;
+}
+
+.btn-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.btn-filter.on {
+  background: #dbeafe;
+  color: #1d4ed8;
+  border-color: #93c5fd;
+}
+
+.btn-filter.on:hover {
+  background: #bfdbfe;
+}
+
+.btn-filter.off {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #cbd5e1;
+}
+
+.btn-filter.off:hover {
+  background: #e2e8f0;
 }
 
 button {
@@ -350,6 +384,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   background: #fff;
   width: 100%;
   max-width: 420px;
+  max-height: 90vh;
+  overflow-y: auto;
   border-radius: 12px;
   padding: 18px;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.25);
@@ -407,12 +443,37 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   margin-bottom: 12px;
 }
 
-.field > label {
+.field > label,
+.field-row > label {
   display: block;
   font-size: 0.76rem;
   font-weight: 700;
   color: #334155;
   margin-bottom: 6px;
+}
+
+.field-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.field-row > label {
+  margin-bottom: 0;
+}
+
+.select-sm {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 3px 6px;
+  outline: none;
+  cursor: pointer;
 }
 
 .field textarea {
@@ -424,6 +485,10 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   border-radius: 8px;
   resize: vertical;
   text-transform: uppercase;
+}
+
+.field textarea.no-upper {
+  text-transform: none;
 }
 
 .check-grid {

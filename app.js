@@ -36,12 +36,15 @@ function loadJSON(key, fallback) {
 function loadSettings() {
   const parsed = loadJSON(SETTINGS_KEY, {});
   return {
+    filterEnabled: parsed.filterEnabled !== false,
     requiredDPs: Array.isArray(parsed.requiredDPs) && parsed.requiredDPs.length
       ? parsed.requiredDPs
       : DEFAULT_REQUIRED_DPS.slice(),
     activeColumns: Array.isArray(parsed.activeColumns) && parsed.activeColumns.length
       ? parsed.activeColumns
       : ALL_DP_COLUMNS.map(c => c.key),
+    sourceFilterMode: parsed.sourceFilterMode === 'include' ? 'include' : 'exclude',
+    sourceList: Array.isArray(parsed.sourceList) ? parsed.sourceList : [],
     soundEnabled: parsed.soundEnabled !== false
   };
 }
@@ -60,6 +63,8 @@ function saveState() {
 const metaText = document.getElementById('metaText');
 const btnMode = document.getElementById('btnMode');
 const intervalInput = document.getElementById('intervalInput');
+const btnFilterToggle = document.getElementById('btnFilterToggle');
+const filterToggleText = document.getElementById('filterToggleText');
 const btnStopAlarm = document.getElementById('btnStopAlarm');
 const btnRefresh = document.getElementById('btnRefresh');
 const btnSettings = document.getElementById('btnSettings');
@@ -80,8 +85,11 @@ const btnVerify = document.getElementById('btnVerify');
 
 const settingsModal = document.getElementById('settingsModal');
 const btnCloseSettings = document.getElementById('btnCloseSettings');
+const filterEnabledToggle = document.getElementById('filterEnabledToggle');
 const dpListInput = document.getElementById('dpListInput');
 const dpColsList = document.getElementById('dpColsList');
+const sourceFilterMode = document.getElementById('sourceFilterMode');
+const sourceListInput = document.getElementById('sourceListInput');
 const soundToggle = document.getElementById('soundToggle');
 const btnTestSound = document.getElementById('btnTestSound');
 const btnResetSettings = document.getElementById('btnResetSettings');
@@ -206,6 +214,36 @@ function matchesRequiredDP(row) {
   return false;
 }
 
+function matchesSourceFilter(row) {
+  if (!Array.isArray(settings.sourceList) || settings.sourceList.length === 0) {
+    return true;
+  }
+  const raw = row && row.sourceName;
+  const val = (raw === undefined || raw === null) ? '' : String(raw).trim().toLowerCase();
+  const isMatch = settings.sourceList.some(function (item) {
+    return String(item).trim().toLowerCase() === val;
+  });
+  return settings.sourceFilterMode === 'include' ? isMatch : !isMatch;
+}
+
+function matchesFilter(row) {
+  if (!settings.filterEnabled) return true;
+  return matchesRequiredDP(row) && matchesSourceFilter(row);
+}
+
+function updateFilterUI() {
+  if (!btnFilterToggle || !filterToggleText) return;
+  if (settings.filterEnabled) {
+    btnFilterToggle.classList.add('on');
+    btnFilterToggle.classList.remove('off');
+    filterToggleText.textContent = 'Filter ON';
+  } else {
+    btnFilterToggle.classList.remove('on');
+    btnFilterToggle.classList.add('off');
+    filterToggleText.textContent = 'Filter OFF';
+  }
+}
+
 function renderDPItem(label, val) {
   const hitClass = isTargetDP(val) ? ' hit' : '';
   return '<div class="dp-item' + hitClass + '">' +
@@ -282,7 +320,10 @@ function renderSections() {
 
   freshCount.textContent = freshEntries.length;
   if (freshEntries.length === 0) {
-    freshContainer.innerHTML = '<div class="empty">Tidak ada data fresh yang cocok dengan filter DP saat ini.</div>';
+    const emptyMsg = settings.filterEnabled
+      ? 'Tidak ada data fresh yang cocok dengan filter saat ini.'
+      : 'Tidak ada data fresh saat ini.';
+    freshContainer.innerHTML = '<div class="empty">' + emptyMsg + '</div>';
   } else {
     freshContainer.innerHTML = freshEntries.map(function (entry, idx) {
       return buildCardHTML(entry, idx, false);
@@ -313,6 +354,7 @@ document.addEventListener('click', function (e) {
 });
 
 function openSettingsModal() {
+  filterEnabledToggle.checked = settings.filterEnabled;
   dpListInput.value = settings.requiredDPs.join(', ');
   dpColsList.innerHTML = ALL_DP_COLUMNS.map(function (c) {
     const checked = settings.activeColumns.includes(c.key) ? ' checked' : '';
@@ -321,6 +363,8 @@ function openSettingsModal() {
       '<span>' + esc(c.label) + '</span>' +
     '</label>';
   }).join('');
+  sourceFilterMode.value = settings.sourceFilterMode;
+  sourceListInput.value = settings.sourceList.join(', ');
   soundToggle.checked = settings.soundEnabled;
   settingsModal.classList.add('show');
 }
@@ -488,7 +532,7 @@ async function loadPendingData() {
 
       totalFetched += records.length;
       for (const r of records) {
-        if (!matchesRequiredDP(r)) continue;
+        if (!matchesFilter(r)) continue;
         const tid = getTicketId(r);
         if (doneIds.has(tid)) continue;
         newFreshIds.add(tid);
@@ -504,7 +548,8 @@ async function loadPendingData() {
     saveState();
     renderSections();
 
-    metaText.innerHTML = 'Ditarik: <strong>' + totalFetched + '</strong> • Fresh: <strong>' + newFreshIds.size + '</strong> • ' + nowTime;
+    const filterTag = settings.filterEnabled ? '' : ' • Filter OFF';
+    metaText.innerHTML = 'Ditarik: <strong>' + totalFetched + '</strong> • Fresh: <strong>' + newFreshIds.size + '</strong>' + filterTag + ' • ' + nowTime;
     metaText.style.color = '#16a34a';
     setTimeout(function () { metaText.style.color = ''; }, 800);
 
@@ -526,6 +571,17 @@ async function loadPendingData() {
   }
 }
 
+btnFilterToggle.addEventListener('click', function () {
+  settings.filterEnabled = !settings.filterEnabled;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  updateFilterUI();
+  if (localStorage.getItem(TOKEN_KEY)) {
+    loadPendingData();
+  } else {
+    renderSections();
+  }
+});
+
 btnSettings.addEventListener('click', openSettingsModal);
 btnCloseSettings.addEventListener('click', closeSettingsModal);
 settingsModal.addEventListener('click', function (e) {
@@ -536,11 +592,15 @@ btnTestSound.addEventListener('click', function () {
 });
 btnResetSettings.addEventListener('click', function () {
   settings = {
+    filterEnabled: true,
     requiredDPs: DEFAULT_REQUIRED_DPS.slice(),
     activeColumns: ALL_DP_COLUMNS.map(c => c.key),
+    sourceFilterMode: 'exclude',
+    sourceList: [],
     soundEnabled: true
   };
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  updateFilterUI();
   openSettingsModal();
 });
 btnSaveSettings.addEventListener('click', function () {
@@ -550,13 +610,21 @@ btnSaveSettings.addEventListener('click', function () {
     .filter(Boolean);
   const cols = Array.from(dpColsList.querySelectorAll('input[type="checkbox"]:checked'))
     .map(function (el) { return el.value; });
+  const sources = sourceListInput.value
+    .split(/[\n,]+/)
+    .map(function (s) { return s.trim(); })
+    .filter(Boolean);
 
   settings = {
+    filterEnabled: filterEnabledToggle.checked,
     requiredDPs: dps.length ? dps : DEFAULT_REQUIRED_DPS.slice(),
     activeColumns: cols.length ? cols : ALL_DP_COLUMNS.map(c => c.key),
+    sourceFilterMode: sourceFilterMode.value === 'include' ? 'include' : 'exclude',
+    sourceList: sources,
     soundEnabled: soundToggle.checked
   };
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  updateFilterUI();
   closeSettingsModal();
   if (localStorage.getItem(TOKEN_KEY)) {
     loadPendingData();
@@ -641,6 +709,7 @@ btnLogout.addEventListener('click', function () {
 
 (async function boot() {
   updateModeUI();
+  updateFilterUI();
   renderSections();
   const saved = (localStorage.getItem(TOKEN_KEY) || '').trim();
   if (!saved) {
