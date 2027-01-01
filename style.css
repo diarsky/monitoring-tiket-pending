@@ -250,14 +250,19 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .source-box {
   display: block;
   width: 100%;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 8px 10px;
 }
 
-.source-box .kv-label {
-  color: #1d4ed8;
+.source-box.restricted {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.source-box.restricted .kv-label {
+  color: #b91c1c;
 }
 
 .source-val {
@@ -274,7 +279,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   font-weight: 700;
   color: #b91c1c;
   background: #fee2e2;
-  border: 1px solid #fecaca;
+  border: 1px solid #fca5a5;
   padding: 1px 6px;
   border-radius: 4px;
 }

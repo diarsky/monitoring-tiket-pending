@@ -218,6 +218,9 @@ function buildCardHTML(entry, idx, isStale) {
   const r = entry.record;
   const tid = getTicketId(r);
   const urgency = strVal(r, 'emergencyLevelName');
+  const sourceName = strVal(r, 'sourceName');
+  const isRestrictedSource = sourceName.toLowerCase() === 'sistem kerja outgoing';
+
   return '<div class="card' + (isStale ? ' stale-card' : '') + '">' +
     '<div class="card-head">' +
       '<div>' +
@@ -240,11 +243,11 @@ function buildCardHTML(entry, idx, isStale) {
         '<div class="kv-val">' + esc(strVal(r, 'surplusProcessTime')) + '</div>' +
       '</div>' +
     '</div>' +
-    '<div class="source-box">' +
+    '<div class="source-box' + (isRestrictedSource ? ' restricted' : '') + '">' +
       '<div class="kv-label">Sumber Tiket (Source)</div>' +
       '<div class="kv-val source-val">' +
-        '<span>' + esc(strVal(r, 'sourceName')) + '</span>' +
-        '<span class="source-note">(JANGAN DI KERJAKAN DP)</span>' +
+        '<span>' + esc(sourceName) + '</span>' +
+        (isRestrictedSource ? '<span class="source-note">(JANGAN DI KERJAKAN DP)</span>' : '') +
       '</div>' +
     '</div>' +
     '<div class="dp-grid">' +
