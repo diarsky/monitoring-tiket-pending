@@ -101,26 +101,20 @@
         <button id="btnCloseSettings" class="btn-icon btn-light" type="button" aria-label="Tutup">✕</button>
       </div>
 
-      <div class="field sound-row">
-        <span class="switch-text-label">Aktifkan Filter (DP &amp; sourceName)</span>
-        <label class="mini-switch" aria-label="Aktifkan Filter">
-          <input type="checkbox" id="filterEnabledToggle" checked>
-          <span class="switch-slider"></span>
-        </label>
-      </div>
+      <p class="hint">Aturan ini dipakai saat tombol Filter menyala, dan selalu dipakai untuk alarm serta daftar Belum Done.</p>
 
       <div class="field">
-        <label for="dpListInput">Daftar DP Wajib (Filter OR — pisahkan koma / baris baru)</label>
+        <label for="dpListInput">DP yang dipantau (pisahkan dengan koma atau baris baru)</label>
         <textarea id="dpListInput" rows="3" placeholder="TCCLP241, ADIPALA, CILACAP..."></textarea>
       </div>
 
       <div class="field">
-        <label>Kolom DP yang Dicek</label>
+        <label>Cocokkan pada kolom (salah satu cukup)</label>
         <div id="dpColsList" class="check-grid"></div>
       </div>
 
       <div class="field">
-        <label for="sourceListInput">Filter sourceName (pisahkan koma / baris baru)</label>
+        <label for="sourceListInput">Sumber tiket (sourceName)</label>
         <div class="radio-group" role="radiogroup" aria-label="Mode filter sourceName">
           <label class="radio-card">
             <input type="radio" name="sourceFilterMode" value="exclude" checked>
@@ -131,13 +125,13 @@
             <span>Hanya Tampilkan</span>
           </label>
         </div>
-        <textarea id="sourceListInput" class="no-upper" rows="2" placeholder="Kosong = semua source (contoh: sistem kerja outgoing)"></textarea>
+        <textarea id="sourceListInput" class="no-upper" rows="2" placeholder="Kosongkan untuk menampilkan semua sumber"></textarea>
       </div>
 
       <div class="field sound-row">
         <label class="switch-label">
           <input type="checkbox" id="soundToggle" checked>
-          <span>Suara alarm saat ada data (&gt; 0)</span>
+          <span>Bunyikan alarm jika ada tiket yang cocok</span>
         </label>
         <button id="btnTestSound" class="btn-light btn-sm" type="button">Tes Suara</button>
       </div>

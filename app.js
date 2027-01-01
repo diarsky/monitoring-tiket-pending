@@ -62,8 +62,13 @@ let trackedMap = loadJSON(TRACKED_KEY, {});
 let doneIds = new Set(loadJSON(DONE_KEY, []));
 
 function saveState() {
-  localStorage.setItem(TRACKED_KEY, JSON.stringify(trackedMap));
-  localStorage.setItem(DONE_KEY, JSON.stringify(Array.from(doneIds)));
+  // Penyimpanan penuh tidak boleh menghentikan tampilan data
+  try {
+    localStorage.setItem(DONE_KEY, JSON.stringify(Array.from(doneIds)));
+    localStorage.setItem(TRACKED_KEY, JSON.stringify(trackedMap));
+  } catch (e) {
+    console.warn('Gagal menyimpan riwayat tiket:', e);
+  }
 }
 
 const metaText = document.getElementById('metaText');
@@ -90,7 +95,6 @@ const btnVerify = document.getElementById('btnVerify');
 
 const settingsModal = document.getElementById('settingsModal');
 const btnCloseSettings = document.getElementById('btnCloseSettings');
-const filterEnabledToggle = document.getElementById('filterEnabledToggle');
 const dpListInput = document.getElementById('dpListInput');
 const dpColsList = document.getElementById('dpColsList');
 const sourceListInput = document.getElementById('sourceListInput');
@@ -163,16 +167,16 @@ let intervalSec = Math.max(MIN_INTERVAL_SEC, parseInt(localStorage.getItem(AUTO_
 let countdown = intervalSec;
 let timerHandle = null;
 let isLoading = false;
-let lastFreshIds = new Set();
+// Semua tiket dari tarikan terakhir (belum difilter), hanya di memori
+let lastRecords = new Map();
+let lastLoadTime = '';
+const PAGE_RENDER = 60;
+let renderLimit = PAGE_RENDER;
 
 intervalInput.value = intervalSec;
 
 function getTodayWIB() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return y + '-' + m + '-' + d;
+  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 function getNowTime() {
@@ -218,21 +222,36 @@ function matchesRequiredDP(row) {
   return false;
 }
 
+function normSource(v) {
+  return String(v == null ? '' : v).trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+// Daftar kosong = semua sourceName tampil
 function matchesSourceFilter(row) {
-  if (!Array.isArray(settings.sourceList) || settings.sourceList.length === 0) {
-    return true;
-  }
-  const raw = row && row.sourceName;
-  const val = (raw === undefined || raw === null) ? '' : String(raw).trim().toLowerCase();
-  const isMatch = settings.sourceList.some(function (item) {
-    return String(item).trim().toLowerCase() === val;
-  });
+  const list = settings.sourceList.map(normSource).filter(Boolean);
+  if (!list.length) return true;
+  const isMatch = list.includes(normSource(row && row.sourceName));
   return settings.sourceFilterMode === 'include' ? isMatch : !isMatch;
 }
 
-function matchesFilter(row) {
-  if (!settings.filterEnabled) return true;
+function matchesRules(row) {
   return matchesRequiredDP(row) && matchesSourceFilter(row);
+}
+
+function isVisible(row) {
+  return !settings.filterEnabled || matchesRules(row);
+}
+
+// Riwayat "Belum Done" hanya menyimpan tiket yang cocok aturan filter
+function trackMatches() {
+  lastRecords.forEach(function (r, id) {
+    if (!doneIds.has(id) && matchesRules(r)) {
+      trackedMap[id] = { record: r, lastSeen: lastLoadTime };
+    } else {
+      delete trackedMap[id];
+    }
+  });
+  saveState();
 }
 
 function updateFilterUI() {
@@ -255,6 +274,7 @@ function setSelectedSourceMode(mode) {
 }
 
 function renderDPItem(label, val) {
+  if (val === '-') return '';
   const hitClass = isTargetDP(val) ? ' hit' : '';
   return '<div class="dp-item' + hitClass + '">' +
     '<div class="kv-label">' + esc(label) + '</div>' +
@@ -262,19 +282,21 @@ function renderDPItem(label, val) {
   '</div>';
 }
 
-function buildCardHTML(entry, idx, isStale) {
+function kv(label, val) {
+  return '<div><div class="kv-label">' + label + '</div><div class="kv-val">' + esc(val) + '</div></div>';
+}
+
+function buildCardHTML(entry, isStale) {
   const r = entry.record;
-  const tid = getTicketId(r);
   const urgency = strVal(r, 'emergencyLevelName');
   const sourceName = strVal(r, 'sourceName');
-  const isRestrictedSource = sourceName.toLowerCase() === 'sistem kerja outgoing';
+  const restricted = normSource(sourceName) === 'sistem kerja outgoing';
 
-  return '<div class="card' + (isStale ? ' stale-card' : '') + '">' +
+  return '<article class="card' + (isStale ? ' stale-card' : '') + '">' +
     '<div class="card-head">' +
       '<div>' +
-        '<span class="card-idx">#' + (idx + 1) + (isStale ? ' • LAMA' : '') + '</span>' +
         '<div class="card-title">' + esc(strVal(r, 'workOrderNo')) + '</div>' +
-        '<div class="card-sub">AWB: ' + esc(strVal(r, 'waybillNo')) + '</div>' +
+        '<div class="card-sub">AWB ' + esc(strVal(r, 'waybillNo')) + '</div>' +
       '</div>' +
       '<div class="badges">' +
         '<span class="badge">' + esc(strVal(r, 'statusName')) + '</span>' +
@@ -282,77 +304,67 @@ function buildCardHTML(entry, idx, isStale) {
       '</div>' +
     '</div>' +
     '<div class="time-box">' +
-      '<div>' +
-        '<div class="kv-label">Total Waktu Ticketing</div>' +
-        '<div class="kv-val">' + esc(strVal(r, 'totalDurationStr', 'totalDuration')) + '</div>' +
-      '</div>' +
-      '<div>' +
-        '<div class="kv-label">Sisa Waktu Respons</div>' +
-        '<div class="kv-val">' + esc(strVal(r, 'surplusProcessTime')) + '</div>' +
-      '</div>' +
+      kv('Total waktu ticketing', strVal(r, 'totalDurationStr', 'totalDuration')) +
+      kv('Sisa waktu respons', strVal(r, 'surplusProcessTime')) +
     '</div>' +
-    '<div class="source-box' + (isRestrictedSource ? ' restricted' : '') + '">' +
-      '<div class="kv-label">Sumber Tiket (Source)</div>' +
-      '<div class="kv-val source-val">' +
-        '<span>' + esc(sourceName) + '</span>' +
-        (isRestrictedSource ? '<span class="source-note">(JANGAN DI KERJAKAN DP)</span>' : '') +
-      '</div>' +
+    '<div class="source-box' + (restricted ? ' restricted' : '') + '">' +
+      '<div class="kv-label">Sumber tiket</div>' +
+      '<div class="source-val">' + esc(sourceName) + '</div>' +
+      (restricted ? '<span class="source-note">Jangan dikerjakan DP</span>' : '') +
     '</div>' +
     '<div class="dp-grid">' +
-      renderDPItem('DP Penerima', strVal(r, 'acceptNetworkName')) +
-      renderDPItem('DP Penanggungjawab 1', strVal(r, 'dutyNetworkName')) +
-      renderDPItem('DP Penanggungjawab 2', strVal(r, 'secondDutyNetworkName')) +
-      renderDPItem('DP Register', strVal(r, 'registrationNetworkName')) +
-      renderDPItem('DP Penerima Original', strVal(r, 'oldAcceptNetworkName')) +
-      renderDPItem('Asign DP Penanggungjawab', strVal(r, 'transferNetworkName')) +
-      renderDPItem('DP Penanganan Pertama', strVal(r, 'firstProcessNetworkName')) +
-      renderDPItem('DP Ajubanding', strVal(r, 'appealNetworkName')) +
+      ALL_DP_COLUMNS.map(function (c) { return renderDPItem(c.label, strVal(r, c.key)); }).join('') +
     '</div>' +
     '<div class="card-foot">' +
-      '<span class="seen-time">Terlihat: ' + esc(entry.lastSeen) + '</span>' +
-      '<button type="button" class="btn-done" data-done-id="' + esc(tid) + '">Done ✓</button>' +
+      '<span class="seen-time">Terlihat ' + esc(entry.lastSeen) + '</span>' +
+      '<button type="button" class="btn-done" data-done-id="' + esc(getTicketId(r)) + '">Tandai selesai</button>' +
     '</div>' +
-  '</div>';
+  '</article>';
+}
+
+function renderList(container, entries, isStale) {
+  let html = entries.slice(0, renderLimit).map(function (e) { return buildCardHTML(e, isStale); }).join('');
+  if (entries.length > renderLimit) {
+    html += '<button type="button" class="btn-more" data-more>Tampilkan lebih banyak (' + (entries.length - renderLimit) + ' lagi)</button>';
+  }
+  container.innerHTML = html;
 }
 
 function renderSections() {
-  const freshEntries = [];
-  const staleEntries = [];
-
+  const fresh = [];
+  const stale = [];
+  lastRecords.forEach(function (r, id) {
+    if (!doneIds.has(id) && isVisible(r)) fresh.push({ record: r, lastSeen: lastLoadTime });
+  });
   Object.keys(trackedMap).forEach(function (id) {
-    if (doneIds.has(id)) return;
-    if (lastFreshIds.has(id)) {
-      freshEntries.push(trackedMap[id]);
-    } else {
-      staleEntries.push(trackedMap[id]);
-    }
+    if (!doneIds.has(id) && !lastRecords.has(id) && isVisible(trackedMap[id].record)) stale.push(trackedMap[id]);
   });
 
-  freshCount.textContent = freshEntries.length;
-  if (freshEntries.length === 0) {
-    const emptyMsg = settings.filterEnabled
-      ? 'Tidak ada data fresh yang cocok dengan filter saat ini.'
-      : 'Tidak ada data fresh saat ini.';
-    freshContainer.innerHTML = '<div class="empty">' + emptyMsg + '</div>';
-  } else {
-    freshContainer.innerHTML = freshEntries.map(function (entry, idx) {
-      return buildCardHTML(entry, idx, false);
-    }).join('');
+  freshCount.textContent = fresh.length;
+  renderList(freshContainer, fresh, false);
+  if (!fresh.length) {
+    const msg = !lastLoadTime ? 'Data belum dimuat.'
+      : settings.filterEnabled && lastRecords.size ? 'Tidak ada tiket yang cocok. Matikan Filter untuk melihat semua.'
+      : 'Tidak ada tiket pending hari ini.';
+    freshContainer.innerHTML = '<div class="empty">' + msg + '</div>';
   }
 
-  staleCount.textContent = staleEntries.length;
-  if (staleEntries.length === 0) {
-    staleSection.style.display = 'none';
-    staleContainer.innerHTML = '';
-  } else {
-    staleSection.style.display = 'block';
-    staleContainer.innerHTML = staleEntries.map(function (entry, idx) {
-      return buildCardHTML(entry, idx, true);
-    }).join('');
+  staleCount.textContent = stale.length;
+  staleSection.style.display = stale.length ? 'block' : 'none';
+  renderList(staleContainer, stale, true);
+
+  if (lastLoadTime) {
+    metaText.textContent = 'Ditarik ' + lastRecords.size + ', tampil ' + fresh.length +
+      (settings.filterEnabled ? '' : ' (filter mati)') + ', pukul ' + lastLoadTime;
   }
 }
 
 document.addEventListener('click', function (e) {
+  if (e.target.closest('[data-more]')) {
+    renderLimit += PAGE_RENDER;
+    renderSections();
+    return;
+  }
   const btn = e.target.closest('[data-done-id]');
   if (!btn) return;
   const id = btn.getAttribute('data-done-id');
@@ -364,7 +376,6 @@ document.addEventListener('click', function (e) {
 });
 
 function openSettingsModal() {
-  filterEnabledToggle.checked = settings.filterEnabled;
   dpListInput.value = settings.requiredDPs.join(', ');
   dpColsList.innerHTML = ALL_DP_COLUMNS.map(function (c) {
     const checked = settings.activeColumns.includes(c.key) ? ' checked' : '';
@@ -486,7 +497,7 @@ async function loadPendingData() {
   metaText.textContent = 'Memuat...';
 
   const nowTime = getNowTime();
-  const newFreshIds = new Set();
+  const records_ = new Map();
   let totalFetched = 0;
   let total = null;
   let current = 1;
@@ -536,17 +547,16 @@ async function loadPendingData() {
       }
 
       const json = await res.json();
+      if (json && json.succ === false) {
+        throw new Error(json.msg || 'Permintaan ditolak server');
+      }
       const data = (json && json.data) ? json.data : {};
       const records = Array.isArray(data.records) ? data.records : [];
       if (total === null && typeof data.total === 'number') total = data.total;
 
       totalFetched += records.length;
       for (const r of records) {
-        if (!matchesFilter(r)) continue;
-        const tid = getTicketId(r);
-        if (doneIds.has(tid)) continue;
-        newFreshIds.add(tid);
-        trackedMap[tid] = { record: r, lastSeen: nowTime };
+        records_.set(getTicketId(r), r);
       }
 
       if (records.length === 0 || records.length < PAGE_SIZE) break;
@@ -554,18 +564,16 @@ async function loadPendingData() {
       current += 1;
     }
 
-    lastFreshIds = newFreshIds;
-    saveState();
+    lastRecords = records_;
+    lastLoadTime = nowTime;
+    trackMatches();
     renderSections();
 
-    const filterTag = settings.filterEnabled ? '' : ' • Filter OFF';
-    metaText.innerHTML = 'Ditarik: <strong>' + totalFetched + '</strong> • Fresh: <strong>' + newFreshIds.size + '</strong>' + filterTag + ' • ' + nowTime;
-    metaText.style.color = '#16a34a';
-    setTimeout(function () { metaText.style.color = ''; }, 800);
-
-    if (newFreshIds.size > 0) {
-      playAlertSound(false);
-    }
+    // Alarm hanya untuk tiket yang cocok aturan, walau filter tampilan mati
+    const alarmNeeded = Array.from(lastRecords).some(function (p) {
+      return !doneIds.has(p[0]) && matchesRules(p[1]);
+    });
+    if (alarmNeeded) playAlertSound(false);
   } catch (err) {
     errBox.textContent = 'Gagal memuat data: ' + err.message;
     errBox.style.display = 'block';
@@ -584,12 +592,8 @@ async function loadPendingData() {
 filterSwitch.addEventListener('change', function () {
   settings.filterEnabled = filterSwitch.checked;
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  updateFilterUI();
-  if (localStorage.getItem(TOKEN_KEY)) {
-    loadPendingData();
-  } else {
-    renderSections();
-  }
+  renderLimit = PAGE_RENDER;
+  renderSections();
 });
 
 btnSettings.addEventListener('click', openSettingsModal);
@@ -598,20 +602,14 @@ settingsModal.addEventListener('click', function (e) {
   if (e.target === settingsModal) closeSettingsModal();
 });
 btnTestSound.addEventListener('click', function () {
-  playAlertSound(true);
+  playSingleSirenBurst();
 });
 btnResetSettings.addEventListener('click', function () {
-  settings = {
-    filterEnabled: true,
-    requiredDPs: DEFAULT_REQUIRED_DPS.slice(),
-    activeColumns: ALL_DP_COLUMNS.map(c => c.key),
-    sourceFilterMode: 'exclude',
-    sourceList: DEFAULT_EXCLUDED_SOURCES.slice(),
-    soundEnabled: true
-  };
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  updateFilterUI();
-  openSettingsModal();
+  dpListInput.value = DEFAULT_REQUIRED_DPS.join(', ');
+  dpColsList.querySelectorAll('input').forEach(function (el) { el.checked = true; });
+  setSelectedSourceMode('exclude');
+  sourceListInput.value = DEFAULT_EXCLUDED_SOURCES.join(', ');
+  soundToggle.checked = true;
 });
 btnSaveSettings.addEventListener('click', function () {
   const dps = dpListInput.value
@@ -626,7 +624,7 @@ btnSaveSettings.addEventListener('click', function () {
     .filter(Boolean);
 
   settings = {
-    filterEnabled: filterEnabledToggle.checked,
+    filterEnabled: settings.filterEnabled,
     requiredDPs: dps.length ? dps : DEFAULT_REQUIRED_DPS.slice(),
     activeColumns: cols.length ? cols : ALL_DP_COLUMNS.map(c => c.key),
     sourceFilterMode: getSelectedSourceMode(),
@@ -636,9 +634,9 @@ btnSaveSettings.addEventListener('click', function () {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   updateFilterUI();
   closeSettingsModal();
-  if (localStorage.getItem(TOKEN_KEY)) {
-    loadPendingData();
-  }
+  if (!settings.soundEnabled) stopAlertSound();
+  trackMatches();
+  renderSections();
 });
 
 btnMode.addEventListener('click', function () {
@@ -711,6 +709,9 @@ btnRefresh.addEventListener('click', loadPendingData);
 btnLogout.addEventListener('click', function () {
   stopAutoTimer();
   localStorage.removeItem(TOKEN_KEY);
+  lastRecords = new Map();
+  lastLoadTime = '';
+  stopAlertSound();
   freshContainer.innerHTML = '<div class="empty">Menunggu verifikasi AuthToken...</div>';
   staleSection.style.display = 'none';
   metaText.textContent = 'Token dihapus.';

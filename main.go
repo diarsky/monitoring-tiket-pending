@@ -13,8 +13,17 @@ func main() {
 		port = "8080"
 	}
 
-	fs := http.FileServer(http.Dir("."))
-	http.Handle("/", fs)
+	// Hanya sajikan file antarmuka, bukan seluruh isi folder
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.ServeFile(w, r, "index.html")
+		case "/app.js", "/style.css":
+			http.ServeFile(w, r, r.URL.Path[1:])
+		default:
+			http.NotFound(w, r)
+		}
+	})
 
 	fmt.Printf("Monitoring Tiket Pending berjalan di http://localhost:%s\n", port)
 	if err := http.ListenAndServe(":"+port, nil); err != nil {
